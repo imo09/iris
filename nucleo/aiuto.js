@@ -9,10 +9,10 @@
     capitoli: [],
     /* capitoli comuni alle due app; ogni app aggiunge i suoi prima di questi */
     COMUNI: [
-      { id: 'accesso', titolo: 'Accesso', breve: 'Entri con la tua email: ricevi un codice a 6 cifre, oppure apri il link dell\'email.',
+      { id: 'accesso', titolo: 'Accesso', breve: 'Entri con la tua email: ricevi da noreply@nautargo.com un codice di 6 cifre, oppure apri il link dell\'email.',
         serve: 'Riconosce chi sei, così vedi solo i documenti tuoi e quelli condivisi con te.',
-        come: 'Scrivi l\'email, premi "Invia il codice" e digita il codice ricevuto. Sul telefono, con l\'app installata, il codice è più comodo del link.',
-        attenzione: 'In modalità prova il codice compare a schermo e puoi entrare come Simo, Giulia o Marco per provare i ruoli.' },
+        come: 'Scrivi l\'email, premi "Ricevi il codice" e digita il codice ricevuto: a 6 cifre entri da solo. Sul telefono, con l\'app installata, il codice è più comodo del link.',
+        attenzione: 'Il codice vale 10 minuti e si può chiedere di nuovo dopo un minuto. In modalità prova l\'email non parte: il codice compare a schermo e puoi entrare con un pulsante per ogni ruolo.' },
       { id: 'condivisione', titolo: 'Condivisione e ruoli', breve: 'Inviti dalla rubrica o con un link; ogni persona ha un ruolo: Proprietario, Editor o Lettore.',
         serve: 'Decide chi vede e chi modifica un documento.',
         come: 'Dal pulsante Condividi scegli un contatto e il ruolo, oppure crei un link con ruolo e scadenza. Chi non ha ancora un account riceve un invito che si attiva al primo accesso.',
