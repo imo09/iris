@@ -1,7 +1,6 @@
-/* iris - service worker generato da tools/build.py: cache dell'app per l'uso offline */
-const VERSION = 'iris-5138153a20';
+/* iris - service worker: cache dell'app per l'uso offline. Aggiornato a mano: l'elenco è verificato da prove/controlli.js */
+const VERSION = 'iris-0.5-20261203-1';
 const ASSETS = [
-  'index.html',
   'css/iris.css',
   'fonts/Poppins-600.woff2',
   'fonts/SpaceGrotesk-400.woff2',
@@ -15,13 +14,26 @@ const ASSETS = [
   'img/icon-512.png',
   'img/icon-maskable-512.png',
   'img/maskable.svg',
+  'index.html',
   'js/app.js',
+  'js/base.js',
+  'js/collabora.js',
+  'js/connettori.js',
+  'js/export.js',
   'js/guida.js',
   'js/lavagna.js',
+  'js/modello.js',
+  'js/oggetti.js',
+  'js/pannelli.js',
+  'js/presenta.js',
+  'js/scegli-template.js',
+  'js/selezione.js',
+  'js/simula.js',
   'js/sync.js',
   'js/template.js',
   'manifest.webmanifest',
   'nucleo/aiuto.js',
+  'nucleo/config.js',
   'nucleo/dati.js',
   'nucleo/kv.js',
   'nucleo/shell.js',

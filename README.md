@@ -1,2 +1,7 @@
 # iris
-Iris app
+
+Lavagna collaborativa di nautargo, PWA statica pubblicata con GitHub Pages su `iris.nautargo.com`. Nessun passaggio di build: i file del repository sono quelli serviti.
+
+- `iris-piano-0.5.md`: piano consolidato della versione 0.5.
+- `iris-zeno-handoff-0.5.md`: stato, misure, modifiche al nucleo e cose da fare.
+- Prove: `node prove/fumo.js`, `node prove/controlli.js`, `node prove/carico.js 1000` (dalla radice, serve Playwright).

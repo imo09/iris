@@ -1,0 +1,1 @@
+nautargo - Il tuo codice di accesso a iris e zeno è {{ .Token }}. Vale 10 minuti. Se non hai chiesto tu di entrare, ignora questa email. Email automatica inviata da noreply@nautargo.com: non rispondere.
