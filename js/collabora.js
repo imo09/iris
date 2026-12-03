@@ -26,7 +26,7 @@
   I.useOra = function useOra(attivo, ms) { const [o, setO] = useState(Date.now()); useEffect(() => { if (!attivo) return; setO(Date.now()); const t = setInterval(() => setO(Date.now()), ms || 250); return () => clearInterval(t); }, [attivo]); return o; };
 
   /* ---- strato in coordinate schermo: non si ingrandisce con lo zoom e non finisce nell'export ---- */
-  I.Strato = function Strato({ awareness, M, mostra, contorni, muove }) {
+  I.Strato = function Strato({ awareness, M, mostra, contorni, muove, guide }) {
     const stati = I.useStati(awareness, true), vp = XY.useViewport(), [, forza] = useState(0), ultimo = useRef({}), [reaz, setReaz] = useState([]), visti = useRef(null), ora = I.useOra(mostra && stati.some((x) => !x.io && x.s.cursore), 2000);
     useEffect(() => { let att = 0; const f = () => { if (!att) att = requestAnimationFrame(() => { att = 0; forza((n) => n + 1); }); }; const u = M.oggetti.ascolta(f); return () => { u(); cancelAnimationFrame(att); }; }, [M]);
     useEffect(() => {
@@ -40,6 +40,7 @@
     const box = (o) => o && { x: X(o.x), y: Y(o.y), w: o.w * vp.zoom, h: o.h * vp.zoom };
     const altri = stati.filter((x) => !x.io);
     return html`<div className=${'strato' + (muove ? ' muove' : '')} aria-hidden="true">
+      ${(guide || []).map((g, i) => (g.v ? html`<div key=${'gd' + i} className="guida" style=${{ left: X(g.pos), top: Y(g.a), width: 1, height: (g.b - g.a) * vp.zoom }} />` : html`<div key=${'gd' + i} className="guida" style=${{ left: X(g.a), top: Y(g.pos), height: 1, width: (g.b - g.a) * vp.zoom }} />`))}
       ${contorni.map((b, i) => { const q = box(b); return html`<div key=${'g' + i} className="g-cont" style=${{ left: q.x - 8, top: q.y - 8, width: q.w + 16, height: q.h + 16 }}><small>Gruppo</small></div>`; })}
       ${altri.map((x) => { const s = x.s, col = s.utente.colore, caselle = s.selezione ? (s.selezione.ids ? s.selezione.ids.map((id) => M.oggetti.leggi(id)).filter(Boolean) : [s.selezione]) : [];
         return caselle.map((o, i) => { const q = box(o); return html`<div key=${x.k + 's' + i} className="sel-altro" style=${{ left: q.x, top: q.y, width: q.w, height: q.h, borderColor: col }}>${i === 0 ? html`<span style=${{ background: col }}>${s.selezione.ids ? nomeSt(x) : nomeSt(x) + ' - ' + s.selezione.n + ' oggetti'}</span>` : null}</div>`; }); })}

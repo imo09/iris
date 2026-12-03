@@ -37,7 +37,8 @@
 .f-rombo .ttx, .f-esagono .ttx { padding: 0 18%; } .f-triangolo .ttx { padding: 38% 20% 0; } .f-stella .ttx { padding: 22% 26% 10%; } .f-cilindro .ttx { padding-top: 14%; } .f-documento .ttx { padding-bottom: 14%; } .f-fumetto .ttx { padding-bottom: 20%; } .f-freccia .ttx { padding-right: 28%; }
 .immagine img { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: 4px; user-select: none; }
 .caric { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--line2); color: var(--muted); font-size: 12px; border-radius: 4px; }
-.cornice { border-radius: 10px; border: 1px solid rgba(14, 29, 42, .1); }
+.cornice { border-radius: 10px; border: 1px solid rgba(14, 29, 42, .1); background: var(--t, #E2E6E5); }
+[data-tema=scuro] .cornice { background: color-mix(in srgb, var(--t, #E2E6E5) 16%, var(--sup)); border-color: rgba(255, 255, 255, .12); color: var(--fg); }
 .ctit { position: absolute; left: 0; top: -30px; height: 28px; max-width: 100%; cursor: grab; padding: 2px 6px; border-radius: 6px; }
 .ctit:hover { background: var(--hover); }
 .ctit .ttx, .ctit .tmod { font-weight: 600; font-size: 15px; color: var(--fg); height: 24px; min-width: 120px; white-space: nowrap; }
@@ -218,3 +219,4 @@
 .react-flow__edgelabel-renderer { z-index: 20000; }
 .tp-grande { max-width: 520px; } .tp-det .azioni { position: sticky; bottom: -20px; background: var(--sup); padding: 10px 0 4px; margin: 0; }
 .dim-probe { position: fixed; left: -9999px; top: 0; visibility: hidden; overflow: hidden; line-height: 1.35; contain: layout style; pointer-events: none; font-family: var(--f); }
+.guida { position: absolute; background: var(--acc); opacity: .9; }

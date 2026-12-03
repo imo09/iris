@@ -46,12 +46,15 @@
       M.connettori.mappa.forEach((_, id) => { const v = per.get(id); if (v && !ids.has(id) && !sel) { out.push(v); return; } out.push(arco(M.connettori.leggi(id), sel ? sel === id : !!(v && v.selected))); });
       return out;
     };
+    const guideRef = useRef(null), altRef = useRef(false), nodiRef = useRef([]), [guide, setGuide] = useState([]);
+    useEffect(() => { const d = (e) => { altRef.current = e.altKey; }; addEventListener('keydown', d); addEventListener('keyup', d); return () => { removeEventListener('keydown', d); removeEventListener('keyup', d); }; }, []);
     const [nodi, setNodi] = useState(() => applicaNodi([], new Set())), [archi, setArchi] = useState(() => applicaArchi([], new Set()));
     useEffect(() => {
       const fo = M.oggetti.ascolta((ids, origine) => { if (origine !== 'locale') setNodi((p) => applicaNodi(p, ids)); });
       const fc = M.connettori.ascolta((ids, origine) => { if (origine !== 'locale') { setArchi((p) => applicaArchi(p, ids)); } });
       return () => { fo(); fc(); M.chiudi(); };
     }, [M]);
+    nodiRef.current = nodi;
     const sel = useMemo(() => nodi.filter((n) => n.selected), [nodi]);
     const selId = useMemo(() => sel.map((n) => n.id), [sel]);
     const selOgg = useMemo(() => sel.filter((n) => n.type !== 'ancora'), [sel]);
@@ -176,6 +179,21 @@
     const onNodesChange = useCallback((ch) => {
       const rimossi = ch.filter((c) => c.type === 'remove').map((c) => c.id);
       if (rimossi.length) { if (ed) elimina(rimossi); return; }
+      /* guide di allineamento (piano N3): durante il trascinamento la posizione si aggancia a bordi e centri vicini */
+      const pc = ch.filter((c) => c.type === 'position' && c.position && c.dragging), gr = guideRef.current;
+      if (pc.length && gr && !altRef.current) {
+        const per = new Map(nodiRef.current.map((n) => [n.id, n])), b = pc.map((c) => { const n = per.get(c.id); return n ? { x: c.position.x, y: c.position.y, w: n.width || 0, h: n.height || 0 } : null; }).filter(Boolean);
+        if (b.length) {
+          const x0 = Math.min(...b.map((o) => o.x)), y0 = Math.min(...b.map((o) => o.y)), x1 = Math.max(...b.map((o) => o.x + o.w)), y1 = Math.max(...b.map((o) => o.y + o.h)), thr = 6 / rf.getZoom();
+          let dx = null, dy = null, lx = null, ly = null;
+          gr.forEach((o) => { [o.x, o.x + o.w / 2, o.x + o.w].forEach((cx) => [x0, (x0 + x1) / 2, x1].forEach((ex) => { const d = cx - ex; if (Math.abs(d) < thr && (dx === null || Math.abs(d) < Math.abs(dx))) { dx = d; lx = { pos: cx, o }; } }));
+            [o.y, o.y + o.h / 2, o.y + o.h].forEach((cy) => [y0, (y0 + y1) / 2, y1].forEach((ey) => { const d = cy - ey; if (Math.abs(d) < thr && (dy === null || Math.abs(d) < Math.abs(dy))) { dy = d; ly = { pos: cy, o }; } })); });
+          if (dx !== null || dy !== null) pc.forEach((c) => { c.position = { x: c.position.x + (dx || 0), y: c.position.y + (dy || 0) }; });
+          const g = []; const bx0 = x0 + (dx || 0), bx1 = x1 + (dx || 0), by0 = y0 + (dy || 0), by1 = y1 + (dy || 0);
+          if (lx) g.push({ v: true, pos: lx.pos, a: Math.min(by0, lx.o.y) - 10, b: Math.max(by1, lx.o.y + lx.o.h) + 10 }); if (ly) g.push({ v: false, pos: ly.pos, a: Math.min(bx0, ly.o.x) - 10, b: Math.max(bx1, ly.o.x + ly.o.w) + 10 });
+          setGuide((p) => (p.length === 0 && g.length === 0 ? p : g));
+        }
+      }
       setNodi((n) => {
         let nuovi = applyNodeChanges(ch, n); const gr = new Set();
         ch.forEach((c) => { if (c.type === 'select' && c.selected) { const nd = nuovi.find((x) => x.id === c.id); if (nd && nd.data.gruppo && gruppoAperto.current !== nd.data.gruppo) gr.add(nd.data.gruppo); } });
@@ -238,6 +256,8 @@
     const onNodeDragStart = useCallback((e, n, nodes) => {
       M.inizioGesto(); const ids = (nodes && nodes.length ? nodes : [n]).map((x) => x.id), acc = I.accompagnatori(M, ids);
       trasc.current = { da: Object.assign({}, n.position), l: acc.map((o) => ({ id: o.id, p: { x: o.x, y: o.y } })) };
+      const dati = new Set(ids.concat(acc.map((o) => o.id))), v = vistaAttuale(), mx = v.w * 0.1, my = v.h * 0.1, cx = n.position.x, cy = n.position.y;
+      guideRef.current = M.oggetti.tutti().filter((o) => !dati.has(o.id) && !['ancora', 'disegno'].includes(o.tipo) && o.x < v.x + v.w + mx && o.x + o.w > v.x - mx && o.y < v.y + v.h + my && o.y + o.h > v.y - my).sort((a1, b1) => Math.hypot(a1.x - cx, a1.y - cy) - Math.hypot(b1.x - cx, b1.y - cy)).slice(0, 150);
     }, [M]);
     const onNodeDrag = useCallback((e, n) => {
       const f = trasc.current; if (!f || !f.l.length) return;
@@ -245,7 +265,7 @@
       f.l.forEach((x) => { np[x.id] = { x: Math.round(x.p.x + dx), y: Math.round(x.p.y + dy) }; accoda(x.id, np[x.id]); });
       setNodi((ns) => ns.map((x) => (np[x.id] ? Object.assign({}, x, { position: np[x.id] }) : x)));
     }, []);
-    const onNodeDragStop = useCallback(() => { trasc.current = null; scriviPendenti(); }, []);
+    const onNodeDragStop = useCallback(() => { trasc.current = null; guideRef.current = null; setGuide([]); scriviPendenti(); }, []);
 
     /* ---------- aggiunta di oggetti ---------- */
     const centro = () => { const r = wrap.current.getBoundingClientRect(); return rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); };
@@ -504,7 +524,7 @@
         ${griglia ? html`<${Background} gap=${20} size=${1.2} />` : null}
         ${mappa ? html`<${MiniMap} pannable=${true} zoomable=${true} nodeColor=${(n) => n.data.colore || '#C9D1D3'} />` : null}
         <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie: I.mostraScorciatoie }} pannCornici=${pann === 'cornici'} />
-        <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} />
+        <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} guide=${guide} />
         ${pennaAttiva ? html`<${ViewportPortal}><svg className="pen-anteprima" style=${{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}><path ref=${anteprima} d="" fill="none" stroke=${pen.colore} strokeWidth=${strumento === 'evid' ? 16 : pen.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${strumento === 'evid' ? 0.35 : 1} /></svg><//>` : null}
         ${barraUna ? html`<${I.BarraOggetto} n=${sel[0]} a=${{ duplica, elimina: () => elimina(selId), blocca: (s) => I.blocca(M, selId, s), azzeraRisposte: api.azzeraRisposte, menuAltro }} />` : null}
         ${barraMulti ? html`<${I.BarraSelezione} ids=${selOgg.map((n) => n.id)} nOggetti=${selOgg.length} raggruppati=${selOgg.some((n) => n.data.gruppo)} bloccati=${api.tuttiBloccati()} colori=${selOgg.some((n) => ['postit', 'forma'].includes(n.type))} a=${Object.assign({}, api, { commenta: commentaSel, elimina: () => elimina(selId) })} />` : null}

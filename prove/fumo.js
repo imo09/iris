@@ -150,6 +150,11 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     await s.waitForSelector('.bsel-n'); await s.getByRole('button', { name: 'Allinea e distribuisci' }).click(); await s.getByRole('button', { name: 'Allinea a sinistra' }).click(); await s.waitForTimeout(400);
     const a = await xs(); vero(a[0] === a[1] && a[1] === a[2], 'allineati: ' + a); await s.keyboard.press('Escape'); await s.keyboard.press('Control+z'); await s.waitForTimeout(400); const d = await xs(); vero(!(d[0] === d[1] && d[1] === d[2]), 'annullato');
   });
+  await prova('guide di allineamento: compaiono vicino a un bordo e spariscono al rilascio', async () => {
+    await s.keyboard.press('Escape'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400);
+    const n = s.locator('.react-flow__node[data-id=n6]'), b0 = await n.boundingBox(); await s.mouse.move(b0.x + 10, b0.y + 10); await s.mouse.down(); await s.mouse.move(b0.x + 12, b0.y + 30, { steps: 4 }); await s.mouse.move(b0.x + 11, b0.y + 80, { steps: 4 }); await s.waitForTimeout(150);
+    vero(await s.locator('.guida').count() >= 1, 'guida visibile durante il trascinamento'); await s.mouse.up(); await s.waitForTimeout(300); uguali(await s.locator('.guida').count(), 0, 'guide tolte'); await s.keyboard.press('Control+z');
+  });
   await prova('Lettore: non sposta e non vota', async () => {
     const c2 = await nuovoCtx(), p = await entra(c2, 'Lettore', 'Nomi per la nuova app'); await p.keyboard.press('Shift+1'); await p.waitForTimeout(400);
     const n = p.locator('.react-flow__node[data-id=n2]'), m = p.locator('.react-flow__node[data-id=n3]'), dist = async () => (await m.boundingBox()).x - (await n.boundingBox()).x, d0 = await dist(), b0 = await n.boundingBox(); await p.mouse.move(b0.x + 20, b0.y + 20); await p.mouse.down(); await p.mouse.move(b0.x + 90, b0.y + 60, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(300);

@@ -98,12 +98,12 @@
   const Testo = memo((p) => { const [w, h] = dim(p); return html`<${Guscio} ...${p} classe="testo" min=${[60, 30]}><${TestoMod} id=${p.id} data=${p.data} w=${w} h=${h} segnaposto="Testo" /><//>`; });
   const Forma = memo((p) => {
     const [w, h] = dim(p), d = p.data, f = d.forma || 'rett', bs = d.bordoSpessore != null ? d.bordoSpessore : 1.5, bc = d.bordoColore || '#7D8C95';
-    return html`<${Guscio} ...${p} classe=${'forma f-' + f} min=${[60, 40]}>
+    return html`<${Guscio} ...${p} classe=${'forma f-' + f} min=${[60, 40]} stile=${d.colore === 'trasparente' && !d.coloreTesto ? { color: 'var(--fg)' } : undefined}>
       <svg className="fsvg" viewBox=${'0 0 ' + w + ' ' + h} width=${w} height=${h}><path d=${I.tracciatoForma(f, w, h)} fill=${d.colore === 'trasparente' ? 'none' : (d.colore || '#fff')} stroke=${bs ? bc : 'none'} strokeWidth=${bs} strokeDasharray=${dashDi(d.bordoStile, bs)} strokeLinecap=${d.bordoStile === 'puntinata' ? 'round' : 'butt'} strokeLinejoin="round" /></svg>
       <${TestoMod} id=${p.id} data=${d} w=${w} h=${h} classe="centro" /><//>`;
   });
   const Immagine = memo((p) => { const u = I.useFile(p.data.file); return html`<${Guscio} ...${p} classe="immagine" min=${[40, 40]}>${u ? html`<img src=${u} alt="" draggable=${false} />` : html`<div className="caric">Immagine non disponibile</div>`}<//>`; });
-  const Cornice = memo((p) => { const [w, h] = dim(p); return html`<div className=${'ogg cornice' + (p.data.bloccato ? ' bloccato' : '')} style=${{ background: p.data.colore || I.TINTE.grigio }}><${Ridim} sel=${p.selected} data=${p.data} min=${[160, 120]} /><div className="ctit"><${TestoMod} id=${p.id} data=${p.data} w=${w} h=${h} segnaposto="Cornice" stile=${{ fontWeight: 600, fontSize: '15px', textAlign: 'left' }} /></div><${Segni} id=${p.id} /><${Lucchetto} id=${p.id} data=${p.data} selected=${p.selected} /></div>`; });
+  const Cornice = memo((p) => { const [w, h] = dim(p); return html`<div className=${'ogg cornice' + (p.data.bloccato ? ' bloccato' : '')} style=${{ '--t': p.data.colore || I.TINTE.grigio }}><${Ridim} sel=${p.selected} data=${p.data} min=${[160, 120]} /><div className="ctit"><${TestoMod} id=${p.id} data=${p.data} w=${w} h=${h} segnaposto="Cornice" stile=${{ fontWeight: 600, fontSize: '15px', textAlign: 'left' }} /></div><${Segni} id=${p.id} /><${Lucchetto} id=${p.id} data=${p.data} selected=${p.selected} /></div>`; });
 
   /* allegati: sigla e colore del tipo (piano 154) */
   const TIPI_FILE = [[/^pdf$/, 'PDF', '#B4544A'], [/^(docx?|odt|rtf)$/, 'DOC', '#4E7FA6'], [/^(xlsx?|ods|csv)$/, 'XLS', '#2F9184'], [/^(pptx?|odp)$/, 'PPT', '#C99A4E'], [/^(zip|rar|7z)$/, 'ZIP', '#5E6C76'], [/^(txt|md)$/, 'TXT', '#5E6C76']];
