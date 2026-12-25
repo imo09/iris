@@ -1,11 +1,12 @@
 // prove/controlli.js - controlli statici, senza browser. Uso: node prove/controlli.js  (dalla radice del repository)
+// Comprende le regole di testo della dotazione comune: caratteri vietati, nome dello studio, versione da un'unica fonte, rimandi alla Guida
 const fs = require('fs'), path = require('path'), vm = require('vm'), zlib = require('zlib');
 const R = process.argv[2] || '.', err = [], avvisi = [], leggi = (f) => fs.readFileSync(path.join(R, f), 'utf8');
 const elenca = (d) => fs.existsSync(path.join(R, d)) ? fs.readdirSync(path.join(R, d)).filter((f) => !f.startsWith('.')).map((f) => d + '/' + f) : [];
 const num = (v) => v.toFixed(2).replace('.', ',');
 /* 1) service worker: tutto ciò che serve all'app è in ASSETS e tutto ciò che è in ASSETS esiste */
 const sw = leggi('sw.js'), assets = (sw.match(/const ASSETS = \[([\s\S]*?)\];/) || ['', ''])[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-const serviti = ['index.html', 'manifest.webmanifest'].concat(...['css', 'fonts', 'img', 'js', 'nucleo', 'vendor'].map(elenca));
+const serviti = ['index.html', 'manifest.webmanifest', 'versione.js'].concat(...['css', 'fonts', 'img', 'js', 'nucleo', 'vendor'].map(elenca));
 serviti.filter((f) => !assets.includes(f)).forEach((f) => err.push('manca in ASSETS di sw.js: ' + f));
 assets.filter((f) => !fs.existsSync(path.join(R, f))).forEach((f) => err.push('in ASSETS ma non esiste: ' + f));
 const html = leggi('index.html'), inPagina = Array.from(html.matchAll(/(?:src|href)="([^"#]+)"/g)).map((m) => m[1]).filter((u) => !/^(https?:|data:)/.test(u));
@@ -42,6 +43,52 @@ const propri = serviti.filter((f) => /\.(js|css|html)$/.test(f) && !f.startsWith
 const LIMITE_KB = 250, kb = peso(propri, true) / 1000;
 console.log('codice proprio: ' + num(peso(propri) / 1000) + ' kB, compresso ' + num(kb) + ' kB (limite ' + num(LIMITE_KB) + ' kB); librerie: ' + num(peso(serviti.filter((f) => f.startsWith('vendor/')), true) / 1000) + ' kB compresse');
 if (kb > LIMITE_KB) err.push('codice proprio oltre il limite: ' + num(kb) + ' kB compressi');
+/* 5) dotazione comune (linee guida fabbrica): nome dello studio, versione da un'unica fonte, rimandi alla Guida */
+const propriTesti = serviti.filter((f) => /\.(js|css|html)$/.test(f) && !f.startsWith('vendor/'));
+/* R7: "nautargo" sempre minuscolo e, nei testi dell'interfaccia, in grassetto. Non contano commenti, indirizzi e nomi tecnici
+   (nautargo.com, nautargo-backup), le stringhe fatte del solo nome (finiscono in un elemento <b> o in una configurazione) e la testa della pagina */
+propriTesti.concat(['manifest.webmanifest']).forEach((f) => {
+  let commento = false;
+  leggi(f).split('\n').forEach((riga, i) => {
+    for (const m of riga.matchAll(/nautargo/gi)) {
+      const prima = riga.slice(0, m.index), dopo = riga.slice(m.index + 8);
+      const apre = Math.max(prima.lastIndexOf('/*'), prima.lastIndexOf('<!--')), chiude = Math.max(prima.lastIndexOf('*/'), prima.lastIndexOf('-->'));
+      if ((apre < 0 ? commento : apre > chiude) || /(^|\s)\/\/ /.test(prima)) continue;
+      if (m[0] !== 'nautargo') { err.push(f + ':' + (i + 1) + ' il nome dello studio si scrive minuscolo: ' + m[0]); continue; }
+      if (/[\w@./:-]$/.test(prima) || /^[\w.-]*[\w]/.test(dopo) && /^[.\w-]/.test(dopo)) continue;
+      if (/['"`]$/.test(prima) && /^['"`]/.test(dopo)) continue;
+      if (f.endsWith('.webmanifest') || /<(meta|title)\b/.test(prima)) continue;
+      if (!(/<b(\s[^>]*)?>$/.test(prima) && /^<\/b>/.test(dopo))) err.push(f + ':' + (i + 1) + ' "nautargo" va in grassetto: <b>nautargo</b>');
+    }
+    const a = Math.max(riga.lastIndexOf('/*'), riga.lastIndexOf('<!--')), c = Math.max(riga.lastIndexOf('*/'), riga.lastIndexOf('-->'));
+    if (a >= 0 || c >= 0) commento = a > c && (a === 0 || /\s/.test(riga[a - 1]));
+  });
+});
+/* R11: il numero di versione è scritto solo in versione.js; da lì lo prendono la pagina (schermata di avvio, Impostazioni) e il service worker */
+try {
+  const amb = { self: {} }; vm.runInNewContext(leggi('versione.js'), amb); const APP = (amb.self.N || {}).APP || {};
+  if (!APP.id || !APP.nome || !/^\d+\.\d+(\.\d+)?$/.test(APP.versione || '') || !APP.build) err.push('versione.js deve definire N.APP con id, nome, versione (es. 0.6) e build');
+  if (!/importScripts\('versione\.js', 'nucleo\/servizio\.js'\)/.test(sw) || /N\.servizio\(ASSETS\)/.test(sw) === false) err.push('sw.js deve caricare versione.js e nucleo/servizio.js e chiamare N.servizio(ASSETS)');
+  const testa = html.slice(0, html.indexOf('</head>')), iv = testa.indexOf('src="versione.js"'), ia = testa.indexOf('src="nucleo/avvio.js"');
+  if (iv < 0 || ia < iv || testa.indexOf('nucleo/stile.css') > ia) err.push('index.html: nella testa servono, in ordine, lo stile, versione.js e nucleo/avvio.js');
+  const v = String(APP.versione).replace(/\./g, '\\.'), aMano = new RegExp('[\'"`>]' + v + '[\'"`<]|[a-z]-' + v + '(?![\\d.])|\\bv' + v + '(?![\\d.])|ersione ' + v + '(?![\\d.])');
+  propriTesti.concat(['sw.js', 'manifest.webmanifest']).filter((f) => f !== 'versione.js').forEach((f) => leggi(f).split('\n').forEach((riga, i) => {
+    if (aMano.test(riga) || /\bversione:\s*['"`]\d/.test(riga) || /const VERSION\s*=/.test(riga)) err.push(f + ':' + (i + 1) + ' numero di versione scritto a mano: va solo in versione.js');
+  }));
+  console.log('versione ' + APP.versione + ' (build ' + APP.build + '), scritta solo in versione.js');
+} catch (e) { err.push('versione.js non si legge: ' + e.message); }
+/* S15: ogni rimando "i" porta a una voce esistente della Guida; ogni voce ha titolo e testo breve */
+const jsPropri = serviti.filter((f) => f.endsWith('.js') && !f.startsWith('vendor/'));
+const voci = new Set(); ['nucleo/aiuto.js', 'js/guida.js'].filter((f) => fs.existsSync(path.join(R, f))).forEach((f) => { for (const m of leggi(f).matchAll(/\{ id: '([\w-]+)', titolo: '[^']+', breve: /g)) voci.add(m[1]); });
+let rimandi = 0;
+jsPropri.forEach((f) => leggi(f).split('\n').forEach((riga, i) => {
+  for (const m of riga.matchAll(/\.i\('([\w-]+)'\)|Info\} id="([\w-]+)"|aiutoHome: '([\w-]+)'|data-aiuto="([\w-]+)"|\.guida\('([\w-]+)'\)|\baiuto: '([\w-]+)'/g)) {
+    const id = m.slice(1).find(Boolean); rimandi++;
+    if (!voci.has(id)) err.push(f + ':' + (i + 1) + ' il rimando "' + id + '" non ha una voce nella Guida');
+  }
+}));
+console.log('guida: ' + voci.size + ' voci, ' + rimandi + ' rimandi controllati');
+if (voci.size < 5) err.push('guida: non trovo le voci (nucleo/aiuto.js, js/guida.js)');
 avvisi.forEach((a) => console.log('avviso: ' + a));
 if (err.length) { console.error(err.join('\n')); console.error('ERRORI: ' + err.length); process.exit(1); }
 console.log('OK');

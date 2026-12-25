@@ -51,7 +51,7 @@ const seme = Date.now().toString(36);
     uguali(await a.locator('.dcard').count(), 0, 'nessun documento di esempio');
   });
   await prova('la sessione resta dopo il ricaricamento', async () => { await a.reload(); await a.waitForSelector('.guscio'); uguali(await a.evaluate(() => N.Shell.utente.nome), 'Anna', 'nome'); });
-  await prova('link dell\'email non valido: messaggio a schermo', async () => { const c = await contesto('x'), p = await pagina(c); await p.goto(SITO + '/#/accesso/non-valido'); await attendi(async () => /Il link non è più valido/.test(await p.locator('.aerr').innerText().catch(() => '')), 'messaggio'); await c.close(); });
+  await prova('link dell\'email non valido: messaggio a schermo', async () => { const c = await contesto('x'), p = await pagina(c); await p.goto(SITO + '/#/accesso/non-valido'); await p.getByRole('button', { name: 'Entra', exact: true }).click(); /* con il server il link chiede conferma */ await attendi(async () => /Il link non è più valido/.test(await p.locator('.aerr').innerText().catch(() => '')), 'messaggio'); await c.close(); });
   await prova('secondo utente', async () => { await entra(bb, eb, 'Bruno'); uguali(await bb.locator('.dcard').count(), 0, 'home vuota'); });
 
   console.log('Lavagna e tempo reale');
@@ -86,6 +86,36 @@ const seme = Date.now().toString(36);
     await a.evaluate((id) => N.D.iris.salvaVersione(id, 'json:{"x":1}', 'Prova'), docId); const v = await bb.evaluate((id) => N.D.iris.versioni(id), docId); vero(v.some((x) => x.nota === 'Prova'), 'versione elencata');
     uguali((await bb.evaluate((x) => N.D.iris.leggiVersione(x.id, x.v), { id: docId, v: v.find((x) => x.nota === 'Prova').id })).stato, 'json:{"x":1}', 'stato');
   });
+  /* revisione 0.5: le correzioni e le funzioni nuove passano dallo stesso strato dati, quindi valgono anche con il server */
+  await prova('commento eliminato dal pannello e recuperato con Annulla, anche sul server', async () => {
+    await a.getByRole('button', { name: /Commenti/ }).click(); await a.waitForSelector('.pcom'); await a.locator('.pcom .pazioni .btn', { hasText: 'Elimina' }).first().click();
+    await attendi(async () => (await bb.evaluate((id) => N.D.iris.commenti(id), docId)).length === 0, 'eliminato sul server'); await a.locator('#toasts .toast', { hasText: 'Commento eliminato' }).locator('.tbtn').click();
+    await attendi(async () => (await bb.evaluate((id) => N.D.iris.commenti(id), docId)).length === 1 && (await a.locator('.pcom').count()) === 1, 'recuperato sul server e nel pannello'); await a.locator('.pann [aria-label=Chiudi]').click();
+  });
+  await prova('seleziona simili, cornice attorno alla selezione e riepilogo in testo; l\'altro vede la cornice', async () => {
+    await ca.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: SITO }); await a.keyboard.press('Escape'); await a.locator('.react-flow__node-postit', { hasText: 'Di nuovo Anna' }).click({ position: { x: 12, y: 12 } });
+    await a.locator('.barra-ogg').getByRole('button', { name: 'Altro' }).click(); await a.locator('.pop').getByText('Seleziona simili', { exact: true }).click(); await a.waitForTimeout(300); uguali(await a.locator('.react-flow__node.selected').count(), 3, 'post-it simili selezionati');
+    await a.locator('.strumenti').getByRole('button', { name: 'Cornice', exact: true }).click(); await attendi(async () => (await bb.locator('.react-flow__node-cornice').count()) === 1, 'cornice arrivata all\'altro');
+    await a.keyboard.press('Escape'); await a.getByRole('button', { name: 'Esporta' }).click(); await a.getByText('Riepilogo in testo', { exact: true }).click(); await attendi(async () => /copiato negli appunti/.test(await a.locator('#toasts').innerText().catch(() => '')), 'avviso del riepilogo');
+    const t = (await a.evaluate(() => navigator.clipboard.readText())).split('\n'); vero(t[0] === 'Prova nuvola' && / - 3 post-it$/.test(t[1]) && t[3] === 'Cornice' && t.includes('- Da Bruno'), 'riepilogo: ' + t.join(' | '));
+  });
+  await prova('timer: chi ha l\'orologio sfasato lo vede finire insieme agli altri (ora del server)', async () => {
+    vero(await a.evaluate(() => typeof N.Nuvola.scarto === 'number' && Math.abs(N.Nuvola.scarto) < 5000), 'scarto del server non ricevuto'); const prima = await bb.evaluate(() => { const p = N.Nuvola.scarto; N.Nuvola.scarto = p + 60000; return p; });
+    await a.getByRole('button', { name: 'Timer' }).click(); await a.locator('.tpanel .btn', { hasText: '3 min' }).click(); await attendi(async () => /0[12]:\d\d/.test(await bb.locator('.timer-pill b').innerText().catch(() => '')), 'timer visibile all\'altro');
+    await bb.waitForTimeout(600); const tb = await bb.locator('.timer-pill b').innerText(), ta = await a.locator('.timer-pill b').innerText(); vero(/^(03:00|02:5\d)$/.test(ta) && /^(02:00|01:5\d)$/.test(tb), 'tempi: ' + ta + ' e ' + tb + ' (con un minuto di scarto simulato)');
+    await bb.evaluate((p) => { N.Nuvola.scarto = p; }, prima); await a.locator('.timer-pill .tb', { hasText: 'Ferma' }).click(); await attendi(async () => (await bb.locator('.timer-pill').count()) === 0, 'timer fermato');
+  });
+  await prova('contenuti e presenza ostili da un altro utente: la lavagna resta in piedi e non esegue nulla', async () => {
+    const OSTILE = '"><img src=x onerror="window.__xss=1">', k = await nodi(a);
+    await bb.evaluate(async ({ id, OSTILE }) => { const x = await N.D.iris.apri(id), o = x.doc.getMap('oggetti'); window.__x = x;
+      x.doc.transact(() => { o.set('h1', { id: 'h1', tipo: 'postit', x: 900, y: 0, w: 160, h: 140, testo: OSTILE, colore: 'url(https://tracciamento.invalid/a)' }); o.set('h2', { id: 'h2', tipo: 'link', x: 900, y: 200, w: 280, h: 84, url: 'javascript:window.__xss=2', titolo: OSTILE }); o.set('h3', 7); o.set('__proto__', { tipo: 'postit' }); }, 'azione');
+      x.awareness.setLocalState({ utente: { id: 'x', nome: { a: 1 }, colore: OSTILE }, cursore: 'qui', selezione: { ids: 5 }, reazione: { id: 'r', e: { a: 1 }, x: 1, y: 1 }, richiamo: { id: {} } }); }, { id: docId, OSTILE });
+    await attendi(async () => (await nodi(a)) === k + 3, 'oggetti ostili arrivati: ' + k + ' -> ' + await nodi(a)); await a.waitForTimeout(400);
+    uguali(await a.locator('.lav .react-flow').count(), 1, 'lavagna caduta'); vero(await a.locator('.postit', { hasText: 'onerror' }).count() === 1, 'testo mostrato come testo'); vero(await a.locator('.react-flow__node[data-id=h2] .btn', { hasText: 'Apri' }).isDisabled(), 'link javascript: apribile');
+    uguali(await a.evaluate(() => window.__xss), undefined, 'codice eseguito'); uguali(await a.locator('.lav img[src=x]').count(), 0, 'elementi iniettati');
+    await bb.evaluate(async () => { const x = window.__x, o = x.doc.getMap('oggetti'); x.doc.transact(() => ['h1', 'h2', 'h3', '__proto__'].forEach((q) => o.delete(q)), 'azione'); await new Promise((ok) => setTimeout(ok, 400)); x.chiudi(); });
+    await attendi(async () => (await nodi(a)) === k, 'pulizia');
+  });
   await prova('cambio di ruolo a Lettore: avviso, strumenti tolti, modifiche rifiutate', async () => {
     const idB = await bb.evaluate(() => N.Shell.utente.id); await a.evaluate((x) => N.D.condivisione.cambiaRuolo(x.id, x.u, 'lettore'), { id: docId, u: idB });
     await attendi(async () => (await bb.locator('.chip.ruolo').innerText().catch(() => '')).includes('Lettore'), 'chip Lettore', 9000); await bb.waitForSelector('.react-flow__node', { timeout: 15000 }); uguali(await bb.locator('.strumenti').count(), 0, 'strumenti');
@@ -93,6 +123,23 @@ const seme = Date.now().toString(36);
   await prova('accesso tolto: l\'altro torna alla pagina iniziale', async () => {
     const idB = await bb.evaluate(() => N.Shell.utente.id); await a.evaluate((x) => N.D.condivisione.rimuovi(x.id, x.u, null), { id: docId, u: idB });
     await attendi(async () => (await bb.evaluate(() => location.hash)) === '#/' && (await bb.locator('.dcard').count()) === 0, 'pagina iniziale senza la lavagna', 9000);
+  });
+
+  console.log('Dotazione comune con il server');
+  await prova('Impostazioni dall\'ingranaggio: versione senza "prova"; il tema si salva nel profilo e si ritrova su un altro dispositivo', async () => {
+    await a.locator('#top [data-c="impostazioni"]').click(); await a.waitForSelector('.modale .firma'); const f = await a.locator('.modale .firma').innerText(), ver = await a.evaluate(() => N.APP.versione);
+    vero(f.includes(ver) && !/prova/.test(f) && /nautargo$/.test(f.trim()), 'fondo delle Impostazioni: ' + f);
+    await Promise.all([a.waitForResponse((r) => r.url() === API + '/rpc' && (r.request().postData() || '').includes('profilo.salva')), a.locator('[data-seg=tema] [data-v=scuro]').click()]);
+    uguali(await a.evaluate(() => document.documentElement.dataset.tema), 'scuro', 'tema applicato'); await a.keyboard.press('Escape');
+    const c = await contesto('a4'), p = await pagina(c); await entra(p, ea); uguali(await p.evaluate(() => document.documentElement.dataset.tema), 'scuro', 'tema sull\'altro dispositivo'); uguali(await p.evaluate(() => localStorage.getItem('np:tema')), 'scuro', 'copia per il prossimo avvio'); await c.close();
+  });
+  await prova('scrittura che non arriva al server: "Non salvato" con il rimedio, anche se nessuno raccoglie l\'errore', async () => {
+    stato.a = true;
+    const m = await a.evaluate((id) => N.D.documenti.rinomina(id, 'Titolo che non parte').then(() => 'riuscita', (e) => e.codice + '|' + e.message), docId); uguali(m, 'rete|Non salvato: connessione assente. Riprova quando torna la rete.', 'errore della scrittura');
+    const l = await a.evaluate(() => N.D.condivisione.links('non-esiste').then(() => 'riuscita', (e) => e.message)); uguali(l, 'Connessione assente: riprova tra poco', 'errore di una lettura');
+    await a.evaluate((id) => { N.D.documenti.rinomina(id, 'Titolo che non parte'); }, docId); await a.waitForSelector('#toasts .toast.bad'); vero(/^Non salvato: connessione assente/.test(await a.locator('#toasts .toast.bad').last().innerText()), 'avviso a schermo');
+    stato.a = false; await attendi(() => a.evaluate(() => !N.Sync.offline), 'di nuovo online', 9000);
+    uguali(await a.evaluate((id) => N.D.documenti.apri(id).then((d) => d.titolo), docId), 'Prova nuvola', 'sul server resta ciò che era salvato');
   });
 
   console.log('Rete e uscita');
@@ -106,6 +153,40 @@ const seme = Date.now().toString(36);
     const c = await contesto('a3'), p = await pagina(c); await entra(p, ea); await p.locator('.dcard', { hasText: 'Prova nuvola' }).first().click(); await p.waitForSelector('.react-flow__node', { timeout: 15000 });
     await attendi(async () => (await p.locator('.postit', { hasText: 'Fatto offline' }).count()) === 1, 'post-it fatto offline sul server'); await c.close();
   });
+  console.log('Cestino, uscita dal documento, conto');
+  const stato401 = (p, t) => p.evaluate(async (x) => (await fetch(x.api + '/rpc', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + x.t }, body: JSON.stringify({ f: 'documenti.elenca', a: ['iris'] }) })).status, { api: API, t });
+  await prova('un collaboratore esce da solo da un documento condiviso', async () => {
+    const d = await a.evaluate(async (e) => { const d = await N.D.documenti.crea('iris', 'Da cui uscire'); await N.D.condivisione.invita(d.id, e, 'editor'); return d; }, eb);
+    await bb.reload(); await bb.waitForSelector('.dcard'); await bb.locator('[data-m="' + d.id + '"]').click(); await bb.locator('.pop button', { hasText: 'Esci dal documento' }).click();
+    await bb.locator('.modale [data-si]').click(); await attendi(async () => (await bb.locator('.dcard').count()) === 0, 'documento sparito dalla pagina iniziale');
+    uguali((await a.evaluate((id) => N.D.condivisione.membri(id), d.id)).length, 1, 'resta solo il proprietario');
+  });
+  await prova('dal cestino un documento si elimina per sempre, con conferma', async () => {
+    const d = await a.evaluate(async () => { const d = await N.D.documenti.crea('iris', 'Da distruggere'); await N.D.documenti.elimina(d.id); N.Shell.vai(''); return d; });
+    await a.goto(SITO + '/#/'); await a.reload(); await a.waitForSelector('.cest'); await a.locator('.cest > summary').click(); await a.locator('[data-dd="' + d.id + '"]').click();
+    vero(/Non si può annullare/.test(await a.locator('.modale').innerText()), 'la conferma dice che non si annulla'); await a.locator('.modale [data-si]').click();
+    await attendi(async () => !(await a.evaluate(() => N.D.documenti.elenca('iris'))).some((x) => x.titolo === 'Da distruggere'), 'documento eliminato');
+    uguali(await a.evaluate((id) => N.D.documenti.apri(id).then(() => 'aperto', (e) => e.codice), d.id), 'assente', 'non esiste più');
+  });
+  await prova('link di invito: con il server chiede conferma prima di aggiungere', async () => {
+    const x = await a.evaluate(async () => { const d = await N.D.documenti.crea('iris', 'Con link'); const l = await N.D.condivisione.creaLink(d.id, 'lettore', 7); return { id: d.id, codice: l.codice }; });
+    await bb.goto(SITO + '/#/invito/' + x.codice); await bb.waitForSelector('.modale [data-si]'); uguali((await a.evaluate((id) => N.D.condivisione.membri(id), x.id)).length, 1, 'prima della conferma nessuno è aggiunto');
+    await bb.locator('.modale [data-si]').click(); await bb.waitForSelector('.lav', { timeout: 15000 }); uguali((await a.evaluate((id) => N.D.condivisione.membri(id), x.id)).length, 2, 'dopo la conferma è tra i membri');
+    await bb.goto(SITO + '/#/'); await bb.waitForSelector('.dcard');
+  });
+  await prova('Esci da tutti i dispositivi: cade anche la sessione dell\'altro dispositivo', async () => {
+    const c = await contesto('b2'), p = await pagina(c); await entra(p, eb); const t2 = await p.evaluate(() => localStorage.getItem('np:token'));
+    await bb.locator('.me').click(); await bb.locator('.pop button', { hasText: 'Esci da tutti i dispositivi' }).click(); await bb.locator('.modale [data-si]').click(); await bb.waitForSelector('.acard');
+    uguali(await stato401(bb, t2), 401, 'sessione dell\'altro dispositivo chiusa'); await c.close();
+  });
+  await prova('Elimina il conto: chiede l\'email, cancella documenti e profilo', async () => {
+    await entra(bb, eb); const t = await bb.evaluate(() => localStorage.getItem('np:token')); const mio = await bb.evaluate(() => N.D.documenti.crea('iris', 'Mio, da cancellare con il conto'));
+    await bb.locator('.me').click(); await bb.locator('.pop button').first().click(); await bb.locator('.modale [data-c="conto"]').click(); await bb.waitForSelector('.modale [name=email]');
+    await bb.fill('.modale [name=email]', 'sbagliata@esempio.it'); await bb.locator('.modale [data-si]').click(); await bb.waitForSelector('#toasts .toast'); vero(await bb.locator('.modale [name=email]').isVisible(), 'con l\'email sbagliata non succede nulla');
+    await bb.fill('.modale [name=email]', eb); await bb.locator('.modale [data-si]').click(); await bb.waitForSelector('.acard'); uguali(await stato401(bb, t), 401, 'sessione chiusa');
+    await entra(bb, eb, 'Bruno di nuovo'); uguali((await bb.evaluate(() => N.D.documenti.elenca('iris'))).length, 0, 'rientrando il conto è nuovo e vuoto'); vero(mio.id.length > 10, 'documento creato prima');
+  });
+
   await prova('Esci: torna l\'accesso e la sessione non vale più', async () => {
     const t = await a.evaluate(() => localStorage.getItem('np:token')); vero(t && t.length >= 40, 'gettone presente');
     await a.evaluate(async () => { await N.D.accesso.esci(); N.Shell.utente = null; N.Shell.vai(''); N.Shell.disegna(); }); await a.waitForSelector('.acard');

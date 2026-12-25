@@ -7,3 +7,4 @@ Lavagna collaborativa di nautargo, PWA statica pubblicata con GitHub Pages su `i
 - Prove: `node prove/fumo.js`, `node prove/controlli.js`, `node prove/carico.js 1000` (dalla radice, serve Playwright).
 - `server/`: server comune di iris e zeno su Cloudflare (accesso con codice via email, documenti, tempo reale); vedi `server/README.md`.
 - Prove con il server: `node prove/nuvola.js` (serve il server locale avviato).
+- Prove della dotazione comune (linee guida fabbrica): `node prove/contrasti.js` (contrasti dei due temi) e `node prove/guscio.js` (avvio, versione, ingranaggio, larghezze, salvataggio, versione nuova). La versione si scrive solo in `versione.js`.

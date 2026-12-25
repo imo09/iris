@@ -217,18 +217,21 @@
   };
 
   /* anteprima SVG disegnata dagli oggetti, senza immagini preparate a mano */
+  /* l'anteprima è una stringa SVG fatta anche con contenuti di altri (lavagne condivise, file importati): i numeri passano dai calcoli,
+     i colori da questo controllo; nient'altro del contenuto entra nella stringa */
+  const col = (c, pred) => (typeof c === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c) ? c : pred);
   I.anteprima = (t, W, H) => {
-    const o = t.oggetti || []; if (!o.length) return '<svg viewBox="0 0 ' + W + ' ' + H + '"></svg>';
+    const o = (t.oggetti || []).filter((a) => a && typeof a === 'object'); if (!o.length) return '<svg viewBox="0 0 ' + W + ' ' + H + '"></svg>';
     const x0 = Math.min(...o.map((a) => a.x)), y0 = Math.min(...o.map((a) => a.y - (a.tipo === 'cornice' ? 34 : 0)));
     const x1 = Math.max(...o.map((a) => a.x + a.w)), y1 = Math.max(...o.map((a) => a.y + a.h));
     const k = Math.min((W - 12) / (x1 - x0), (H - 12) / (y1 - y0)), ox = (W - (x1 - x0) * k) / 2, oy = (H - (y1 - y0) * k) / 2;
-    const X = (v) => ((v - x0) * k + ox).toFixed(1), Y = (v) => ((v - y0) * k + oy).toFixed(1), Lg = (v) => (v * k).toFixed(1), id = {};
+    const X = (v) => ((v - x0) * k + ox).toFixed(1), Y = (v) => ((v - y0) * k + oy).toFixed(1), Lg = (v) => (v * k).toFixed(1), id = Object.create(null);
     o.forEach((a) => { id[a.id] = a; }); let s = '';
-    o.filter((a) => a.tipo === 'cornice').sort((a, b) => b.w * b.h - a.w * a.h).forEach((a) => { s += '<rect x="' + X(a.x) + '" y="' + Y(a.y) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h) + '" rx="' + Lg(10) + '" fill="' + (a.colore || TN.grigio) + '" stroke="rgba(14,29,42,.14)" stroke-width=".6"/>'; });
-    (t.connettori || []).forEach((e) => { const a = id[e.da], b = id[e.a]; if (a && b) s += '<line x1="' + X(a.x + a.w / 2) + '" y1="' + Y(a.y + a.h / 2) + '" x2="' + X(b.x + b.w / 2) + '" y2="' + Y(b.y + b.h / 2) + '" stroke="' + (e.colore || '#9AA6AD') + '" stroke-width="1"/>'; });
+    o.filter((a) => a.tipo === 'cornice').sort((a, b) => b.w * b.h - a.w * a.h).forEach((a) => { s += '<rect x="' + X(a.x) + '" y="' + Y(a.y) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h) + '" rx="' + Lg(10) + '" fill="' + col(a.colore, TN.grigio) + '" stroke="rgba(14,29,42,.14)" stroke-width=".6"/>'; });
+    (t.connettori || []).forEach((e) => { if (!e || typeof e !== 'object') return; const a = id[e.da], b = id[e.a]; if (a && b) s += '<line x1="' + X(a.x + a.w / 2) + '" y1="' + Y(a.y + a.h / 2) + '" x2="' + X(b.x + b.w / 2) + '" y2="' + Y(b.y + b.h / 2) + '" stroke="' + col(e.colore, '#9AA6AD') + '" stroke-width="1"/>'; });
     o.forEach((a) => {
-      if (a.tipo === 'postit') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h) + '" rx="1.5" fill="' + a.colore + '"/>';
-      if (a.tipo === 'forma') s += '<path transform="translate(' + X(a.x) + ' ' + Y(a.y) + ')" d="' + (I.tracciatoForma ? I.tracciatoForma(a.forma || 'rett', a.w * k, a.h * k) : '') + '" fill="' + (a.colore === 'trasparente' ? 'none' : a.colore || '#fff') + '" stroke="#7D8C95" stroke-width=".7"/>';
+      if (a.tipo === 'postit') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h) + '" rx="1.5" fill="' + col(a.colore, C.giallo) + '"/>';
+      if (a.tipo === 'forma') s += '<path transform="translate(' + X(a.x) + ' ' + Y(a.y) + ')" d="' + (I.tracciatoForma ? I.tracciatoForma(a.forma || 'rett', a.w * k, a.h * k) : '') + '" fill="' + (a.colore === 'trasparente' ? 'none' : col(a.colore, '#fff')) + '" stroke="#7D8C95" stroke-width=".7"/>';
       if (a.tipo === 'testo') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y + a.h * 0.3) + '" width="' + Lg(a.w * 0.7) + '" height="' + Math.max(2, a.h * k * 0.35).toFixed(1) + '" rx="1" fill="#5E6C76" opacity=".45"/>';
       if (a.tipo === 'emoji') s += '<circle cx="' + X(a.x + a.w / 2) + '" cy="' + Y(a.y + a.h / 2) + '" r="' + Lg(a.w * 0.4) + '" fill="#F6E3A6"/>';
       if (a.tipo === 'scala') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y + a.h * 0.35) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h * 0.35) + '" rx="2" fill="#F6E3A6"/>';

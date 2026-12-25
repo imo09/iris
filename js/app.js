@@ -31,7 +31,7 @@
     };
   }
   async function decoraHome(el, docs) {
-    for (const a of U.$$('.dcard[data-doc]', el)) { try { const p = await N.KV.get('ianteprima:' + a.dataset.doc), ic = a.querySelector('.dico'); if (p && ic) { ic.innerHTML = p; ic.classList.add('conanteprima'); } } catch (e) { /* */ } }
+    for (const a of U.$$('.dcard[data-doc]', el)) { try { const p = await N.KV.get('ianteprima:' + a.dataset.doc), ic = a.querySelector('.dico'); if (typeof p === 'string' && p.indexOf('<svg') === 0 && ic) { const im = new Image(); im.alt = ''; im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(p); ic.textContent = ''; ic.appendChild(im); ic.classList.add('conanteprima'); } /* come immagine: una stringa vecchia o manomessa non esegue nulla */ } catch (e) { /* */ } }
   }
 
   /* ---------- dati di prova elaborati: ogni esempio mostra molte funzioni ---------- */
@@ -54,7 +54,7 @@
     o.push(Em('em1', 215, 120, '⭐', 44), Em('em2', 600, 120, '👍', 44), SC('sc1', 40, 700, 600, 170, 'Quanto ci convince "zeno"?', 'Per niente', 'Del tutto'));
     o.push(F('f2', 1020, 0, 560, 300, 'Criteri di scelta', TN.sabbia), P('k1', 1040, 60, 'Si ricorda', C.verde, 160, 110), P('k2', 1220, 60, 'Libero come dominio', C.verde, 160, 110), P('k3', 1400, 60, 'Nessun marchio simile', C.verde, 160, 110), Lb('lk', 1040, 195, 'Vale più il primo: si ricorda', 400));
     o.push(S('s1', 1020, 400, 190, 80, 'ellisse', 'Scelta finale', C.verde), S('s2', 1300, 400, 190, 80, 'rett', 'Verifica marchi'), S('s3', 1300, 560, 190, 110, 'rombo', 'Libero?', C.giallo), S('s4', 1020, 580, 190, 80, 'documento', 'Registra il nome', C.rosa), A('a1', 1600, 615), Em('em3', 1100, 330, '🎯', 56));
-    o.push({ id: 'lnk', tipo: 'link', x: 1020, y: 720, w: 300, h: 84, url: 'https://nautargo.com', titolo: 'Il marchio nautargo' }, tratto('sk', 1380, 730, 140, 60, '5,50 30,10 55,45 80,8 105,40 130,12', TR.blu, 4));
+    o.push({ id: 'lnk', tipo: 'link', x: 1020, y: 720, w: 300, h: 84, url: 'https://nautargo.com', titolo: 'Il sito dello studio' }, tratto('sk', 1380, 730, 140, 60, '5,50 30,10 55,45 80,8 105,40 130,12', TR.blu, 4));
     const k = [E('c1', 'n4', 's1', 'b', 't', 'la preferita', { tipo: 'curva', stile: 'tratteggiata', colore: TR.blu, spessore: 3 }), E('c2', 's1', 's2', 'r', 'l', 'poi', { colore: TR.inchiostro }), E('c3', 's2', 's3', 'b', 't'), E('c4', 's3', 's4', 'l', 'r', 'sì', { tipo: 'dritta', inizio: 'cerchio', fine: 'triangolo', colore: TR.verderame }), E('c5', 's3', 'a1', 'r', 'l', 'no, ricomincia', { tipo: 'dritta', stile: 'puntinata', colore: TR.ruggine, spessore: 3 })];
     return { oggetti: o, connettori: k, voti: mettiVoti({}, { n1: ['p-simo', 'p-giulia'], n2: ['p-giulia'], n4: ['p-simo'], n6: ['p-simo', 'p-giulia', 'p-marco'], n10: ['p-marco'] }), risposte: { 'sc1|p-simo': 0.82, 'sc1|p-giulia': 0.62, 'sc1|p-marco': 0.35 } };
   }
@@ -140,7 +140,7 @@
   }
 
   N.Shell.avvia({
-    app: 'iris', nome: 'iris', versione: '0.5', versioneSemina: '0.5', aiutoHome: 'lavagne', guida: I.GUIDA, motto: 'Una lavagna semplice per pensare insieme, anche a distanza.', logo: LOGO, icoDoc: ICO_DOC,
+    app: 'iris', nome: 'iris', versioneSemina: '0.5', aiutoHome: 'lavagne', guida: I.GUIDA, motto: 'Una lavagna semplice per pensare insieme, anche a distanza.', logo: LOGO, icoDoc: ICO_DOC,
     titoloHome: 'Lavagne', nuovo: 'Nuova lavagna', vuoto: 'Nessuna lavagna. Creane una con "Nuova lavagna".',
     profiliProva: [
       { ruolo: 'proprietario', utente: 'p-simo', icona: 'star', desc: 'Crea lavagne, modifica, invita e gestisce i ruoli' },

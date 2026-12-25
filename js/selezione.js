@@ -83,7 +83,7 @@
 
   /* ---- tastiera: un solo gestore (piano 130-132) ---- */
   I.SCORCIATOIE = [
-    ['V / H', 'Strumento Seleziona / Mano'], ['N, T, S, L, P, E, F', 'Post-it, testo, forma (ultima usata), linee, penna, gomma, cornice'],
+    ['V / H', 'Strumento Seleziona / Mano'], ['N, T, S, L, P, E, F', 'Post-it, testo, forma (ultima usata), linee, penna, gomma, cornice (attorno alla selezione, se ci sono più oggetti)'],
     ['Ctrl+Z / Ctrl+Maiusc+Z o Ctrl+Y', 'Annulla / ripeti'], ['Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D', 'Copia, taglia, incolla, duplica'], ['Ctrl+A', 'Seleziona tutto'],
     ['Canc o Backspace', 'Elimina (non gli oggetti bloccati)'], ['Esc', 'Deseleziona, chiude il gruppo aperto, torna a Seleziona'], ['Frecce / Maiusc+frecce', 'Sposta di 1 px / 10 px'],
     ['Invio o F2', 'Modifica il testo'], ['Tab, mentre scrivi in un post-it', 'Post-it successivo'], ['Ctrl+Invio', 'Fine della scrittura'],
@@ -123,11 +123,12 @@
   I.vociMenu = (api, sulOggetto) => {
     if (!sulOggetto) return [api.haAppunti() && api.ed ? { testo: 'Incolla', ico: 'copy', fai: api.incolla } : null, { testo: 'Seleziona tutto', ico: 'check', fai: api.selezionaTutto }, { testo: 'Adatta allo schermo', ico: 'fit', fai: () => api.adatta(false) }].filter(Boolean);
     const v = [{ testo: 'Copia', ico: 'copy', fai: api.copia }];
-    if (!api.ed) return v.concat([{ testo: 'Commenta', ico: 'chat', fai: api.commenta }]);
-    v.push({ testo: 'Taglia', ico: 'trash', fai: api.taglia }, { testo: 'Incolla', ico: 'copy', fai: api.incolla, disab: !api.haAppunti() }, { testo: 'Duplica', ico: 'copy', fai: api.duplica }, '-',
+    const simili = { testo: 'Seleziona simili', ico: 'check', fai: api.simili };
+    if (!api.ed) return v.concat([simili, { testo: 'Commenta', ico: 'chat', fai: api.commenta }]);
+    v.push({ testo: 'Taglia', ico: 'trash', fai: api.taglia }, { testo: 'Incolla', ico: 'copy', fai: api.incolla, disab: !api.haAppunti() }, { testo: 'Duplica', ico: 'copy', fai: api.duplica }, '-', simili,
       api.inGruppo() ? { testo: 'Separa', ico: 'ungroup', fai: api.separa } : { testo: 'Raggruppa', ico: 'group', fai: api.raggruppa, disab: api.nSel() < 2 },
       { testo: api.tuttiBloccati() ? 'Sblocca' : 'Blocca', ico: api.tuttiBloccati() ? 'unlock' : 'lock', fai: api.bloccaSblocca },
-      { testo: 'Primo piano', ico: 'front', fai: () => api.ordine(true) }, { testo: 'Sfondo', ico: 'back', fai: () => api.ordine(false) }, '-',
+      { testo: 'Primo piano', ico: 'front', fai: () => api.ordine(true) }, { testo: 'Sfondo', ico: 'dietro', fai: () => api.ordine(false) }, '-',
       { testo: 'Commenta', ico: 'chat', fai: api.commenta }, '-', { testo: 'Elimina', ico: 'trash', pericolo: true, fai: api.elimina });
     return v;
   };

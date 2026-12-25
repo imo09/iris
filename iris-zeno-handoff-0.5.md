@@ -51,7 +51,27 @@
 1. **Simo, email e dominio**, prima di mettere in linea la versione con il server: in Brevo autenticare il dominio `nautargo.com` e creare una chiave API; su Aruba aggiungere i record DNS che Brevo indica (DKIM, codice Brevo, DMARC con `p=none` all'inizio); nel Worker `nucleo` impostare il segreto `BREVO_API_KEY`; prova di consegna a Gmail, Outlook e iCloud. I passi sono in `server/README.md`.
 2. **Pubblicazione**: verificare con il sito in https che compaia il toast "Nuova versione disponibile" al secondo caricamento; provare su un telefono vero tocco, disegno e selezione multipla.
 3. **Dati della modalità prova**: chi ha lavagne o board solo sul dispositivo le porta sul server con Backup (scarica prima dell'aggiornamento, ripristina dopo l'accesso).
-4. **Rimasti dalla fase 2**: timer con l'ora del server (lo scarto è già in `N.Nuvola.scarto`), pulizia dei file orfani, "I miei template" e anteprime della home sul server (oggi restano sul dispositivo), accesso unico tra iris e zeno (oggi si entra una volta per app).
+4. **Rimasti dalla fase 2**: pulizia dei file orfani, "I miei template" e anteprime della home sul server (oggi restano sul dispositivo), accesso unico tra iris e zeno (oggi si entra una volta per app), voto del Lettore.
+5. **Da decidere**: informativa sulla privacy da collegare alla schermata di accesso; protezione delle richieste di codice con una verifica anti-automatismi, se l'abuso dovesse presentarsi; tasto Indietro del telefono che chiude le finestre (S33); prova su telefono vero.
+
+## Versione 0.6 - dotazione comune e revisione (25/12/2026)
+
+Costruita con fabbrica 0.5 (`linee-guida.md` della repo fabbrica). Le app esistenti non hanno obbligo di adeguamento: qui si è applicata la dotazione comune lasciando a ogni app palette, marchio e lessico.
+
+1. **Regole di fabbrica nel nucleo**: schermata di avvio con tre scelte (R1), versione a vista e scritta solo in `versione.js` (R2, R11), Impostazioni dall'ingranaggio in barra (R3), "i" con "Approfondisci" e Guida a voci chiudibili (R4, R5), contrasti misurati nei due temi (R6, `prove/contrasti.js`), nome dello studio (R7), schermate strette senza scorrimento laterale (R8), avviso di versione nuova che salva prima di ricaricare (R9), esito del salvataggio dichiarato (R10). Prove in `prove/guscio.js`.
+2. **Sicurezza, da revisione indipendente**: dati condivisi validati in un punto solo in ogni app e sul server, regola di sicurezza dei contenuti nelle pagine (niente script in linea), codice di accesso legato a chi lo chiede, link dell'email e di invito con conferma, email visibili solo a chi serve, limiti di dimensione e di invio.
+3. **Funzioni comuni nuove**: uscire da un documento condiviso, eliminazione definitiva dal cestino, eliminazione del conto, uscita da tutti i dispositivi (le ultime due solo con il server).
+4. **iris**: riepilogo in testo, cornice attorno alla selezione, seleziona simili, condivisione di sistema sul telefono; timer con l'ora del server; tema scuro e telefono rivisti; eliminazioni annullabili.
+5. **zeno**: elementi in ritardo, "Le mie attività" per scadenza, scadenze in un file di calendario (.ics), board da un modello, cestino della board; coda delle modifiche riscritta.
+6. **Deroghe dichiarate**: marchio dello splash a comparsa semplice e non disegnato (B1, L2); ripristino da backup che aggiunge copie invece di "Sostituisci / Unisci" (B22); dati sul server nautargo e accesso con conto (P6), perché la collaborazione lo richiede; app in più file (B27).
+
+### Scelte orizzontali
+
+1. Service worker comune (`nucleo/servizio.js`) con memoria nominata da versione e build, e versione nuova che entra solo su richiesta.
+2. Misura dei contrasti con aggiunte dichiarate dall'app (`prove/contrasti-app.js`).
+3. Server senza stato della lavagna: conserva e inoltra gli aggiornamenti, la copia compatta la manda un client; regge il piano gratuito.
+4. Codice di accesso legato al browser che lo chiede, con il link come via di riserva.
+5. Validazione dei dati condivisi in ingresso (una funzione per tipo) più escape in uscita.
 
 ## Fase 2 - server su Cloudflare (fatta)
 

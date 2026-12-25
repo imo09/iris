@@ -40,7 +40,7 @@
   const cornice = (tipo, dati) => { const o = new Uint8Array(dati.length + 1); o[0] = tipo; o.set(dati, 1); return o; };
   class ProviderNuvola {
     constructor(doc, stanza, awareness, puoScrivere) {
-      this.doc = doc; this.aw = awareness; this.scrive = puoScrivere; this.sinc = false; this.iniz = []; this.coda = []; this.tUp = null; this.awIds = new Set(); this.tAw = null;
+      this.doc = doc; this.aw = awareness; this.scrive = puoScrivere; this.sinc = false; this.attesa = false; this.rotti = 0; this.detti = {}; this.iniz = []; this.coda = []; this.tUp = null; this.awIds = new Set(); this.tAw = null;
       this.pronto = new Promise((ok) => { this.fatto = ok; });
       this.ch = N.Nuvola.canale(stanza);
       /* gli aggiornamenti locali partono a gruppi; quelli fatti senza rete li recupera il confronto alla riconnessione */
@@ -50,7 +50,9 @@
       this.stacca = this.ch.on((m) => this.ricevi(m));
       if (this.ch.aperto) this.saluta();
     }
-    saluta() { this.sinc = false; this.iniz = []; this.ch.invia({ t: 'ciao', cid: this.doc.clientID, y: true }); }
+    saluta() { this.sinc = false; this.attesa = true; this.rotti = 0; this.iniz = []; this.ch.invia({ t: 'ciao', cid: this.doc.clientID, y: true }); }
+    /* un aggiornamento che non si legge si scarta, senza fermare gli altri: una lavagna non deve restare bloccata da un dato rotto */
+    applica(d) { try { Y.applyUpdate(this.doc, d, this); return true; } catch (e) { this.rotti++; console.warn('iris: aggiornamento non leggibile scartato'); return false; } }
     svuota() { clearTimeout(this.tUp); this.tUp = null; if (!this.coda.length) return; const u = this.coda.length === 1 ? this.coda[0] : Y.mergeUpdates(this.coda); this.coda = []; if (this.sinc) this.ch.invia(cornice(0, u)); }
     svuotaAw() { clearTimeout(this.tAw); this.tAw = null; const ids = Array.from(this.awIds); this.awIds.clear(); if (ids.length && this.ch.aperto) this.ch.invia(cornice(1, AW.encodeAwarenessUpdate(this.aw, ids))); }
     mioStato() { if (this.aw.getLocalState()) this.ch.invia(cornice(1, AW.encodeAwarenessUpdate(this.aw, [this.doc.clientID]))); }
@@ -59,25 +61,29 @@
       if (m.t === 'chiuso') { this.sinc = false; AW.removeAwarenessStates(this.aw, Array.from(this.aw.getStates().keys()).filter((k) => k !== this.doc.clientID), this); return; }
       if (m.t === 'bin') {
         const d = m.dati.subarray(1);
-        if (m.dati[0] === 0) { if (!this.sinc) this.iniz.push(d); Y.applyUpdate(this.doc, d, this); }
-        else if (m.dati[0] === 1) AW.applyAwarenessUpdate(this.aw, d, this);
+        if (m.dati[0] === 0) { if (this.applica(d) && this.attesa) this.iniz.push(d); }
+        else if (m.dati[0] === 1) { try { AW.applyAwarenessUpdate(this.aw, d, this); } catch (e) { /* presenza non leggibile: si ignora */ } }
         return;
       }
       if (m.t === 'pronto') {
+        /* risponde solo al proprio saluto: se un'altra apertura della stessa lavagna chiede lo stato, questa non rimanda nulla */
+        if (!this.attesa) return; this.attesa = false;
         /* ricostruisce ciò che il server ha, per mandargli solo ciò che gli manca (per esempio le modifiche fatte senza rete) */
-        const srv = new Y.Doc(); this.iniz.forEach((u) => Y.applyUpdate(srv, u)); this.iniz = [];
+        const srv = new Y.Doc(); this.iniz.forEach((u) => { try { Y.applyUpdate(srv, u); } catch (e) { /* già scartato sopra */ } }); this.iniz = [];
         const uguali = Y.equalSnapshots(Y.snapshot(srv), Y.snapshot(this.doc)), sv = Y.encodeStateVector(srv); srv.destroy();
         this.coda = []; clearTimeout(this.tUp); this.tUp = null; this.sinc = true;
         if (this.scrive) {
           if (!uguali) this.ch.invia(cornice(0, Y.encodeStateAsUpdate(this.doc, sv)));
-          if (m.n > COMPATTA) { const s = Y.encodeStateAsUpdate(this.doc), c = new Uint8Array(s.length + 5); c[0] = 2; new DataView(c.buffer).setUint32(1, m.seq); c.set(s, 5); this.ch.invia(c); }
+          /* la copia compatta parte quando gli aggiornamenti sono molti, o quando ce n'era uno rotto da togliere di mezzo */
+          if (m.n > COMPATTA || this.rotti) { const s = Y.encodeStateAsUpdate(this.doc), c = new Uint8Array(s.length + 5); c[0] = 2; new DataView(c.buffer).setUint32(1, m.seq); c.set(s, 5); this.ch.invia(c); }
         }
         if (typeof m.ora === 'number') N.Nuvola.scarto = m.ora - Date.now();
         this.mioStato(); this.ch.invia({ t: 'awq' }); this.fatto(true); return;
       }
       if (m.t === 'awq') return this.mioStato();
       if (m.t === 'via' && m.cid != null) return AW.removeAwarenessStates(this.aw, [m.cid], this);
-      if (m.t === 'rifiuto' && !this.avvisato) { this.avvisato = true; if (N.UI) N.UI.toast(m.motivo || 'Modifica rifiutata dal server', 'bad'); }
+      /* una modifica rifiutata non è sul server: lo si dice (una volta per motivo) e lo stato torna "non allineato", così al prossimo collegamento si riprova */
+      if (m.t === 'rifiuto') { const k = m.motivo || 'Modifica rifiutata dal server'; this.rifiutato = true; if (!this.detti[k]) { this.detti[k] = 1; if (N.UI) N.UI.toast(k + ': questa modifica non è stata salvata sul server', 'bad'); } }
     }
     chiudi() {
       this.svuota(); clearTimeout(this.tAw);
@@ -100,10 +106,15 @@
     let tocco = null;
     const suModifica = (u, origine) => { if (origine === 'azione' || origine === 'locale') { clearTimeout(tocco); tocco = setTimeout(() => D.documenti.tocca(id).catch(() => {}), 1500); } };
     doc.on('update', suModifica);
-    return { doc, awareness, chiudi() { doc.off('update', suModifica); if (staccaRuolo) staccaRuolo(); prov.chiudi(); awareness.destroy(); idb.destroy(); doc.destroy(); } };
+    return { doc, awareness, allineata: () => !nuvola || (prov.sinc && !prov.rifiutato), chiudi() { doc.off('update', suModifica); if (staccaRuolo) staccaRuolo(); prov.chiudi(); awareness.destroy(); idb.destroy(); doc.destroy(); } };
   };
   /* stato completo (per backup e versioni) e scrittura di uno stato in una lavagna nuova */
-  D.iris.stato = async function (id) { const x = await D.iris.apri(id); const s = Y.encodeStateAsUpdate(x.doc); x.chiudi(); return s; };
+  /* senza allineamento con il server e senza copia sul dispositivo lo stato non si conosce: meglio un errore che un backup vuoto */
+  D.iris.stato = async function (id) {
+    const x = await D.iris.apri(id); const s = Y.encodeStateAsUpdate(x.doc), ok = x.allineata() || s.length > 2; x.chiudi();
+    if (!ok) throw Object.assign(new Error('Lavagna non raggiungibile: riprova quando la rete è attiva'), { codice: 'rete' });
+    return s;
+  };
   D.iris.scriviStato = async function (id, stato) { const x = await D.iris.apri(id); Y.applyUpdate(x.doc, stato, 'azione'); await new Promise((ok) => setTimeout(ok, 300)); x.chiudi(); };
   N.IrisSync = { ProviderSchede, ProviderNuvola };
 })(window.N = window.N || {});

@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS codici (
   inviato INTEGER NOT NULL,
   tentativi INTEGER NOT NULL DEFAULT 0,
   n INTEGER NOT NULL DEFAULT 0,
-  finestra INTEGER NOT NULL DEFAULT 0
+  finestra INTEGER NOT NULL DEFAULT 0,
+  richiesta TEXT
 );
 CREATE INDEX IF NOT EXISTS codici_link ON codici (link);
 

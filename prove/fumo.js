@@ -191,6 +191,177 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     const c3 = await nuovoCtx({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true }), p = await entra(c3, 'Editor', 'Vetrina di iris'); vero(await p.locator('.strumenti').count() === 1, 'barra strumenti'); await c3.close();
   });
 
+
+  /* ---------- 0.5, revisione: correzioni, funzioni nuove, sicurezza ---------- */
+  const avvisi = async (p) => (await p.locator('#toasts').innerText().catch(() => '')).replace(/\n/g, ' ');
+  const archi = (p) => p.locator('.react-flow__edge').count();
+  const selezionati = (p) => p.locator('.react-flow__node.selected').count();
+  const cr = await nuovoCtx(); await cr.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const r = await entra(cr, 'Proprietario', 'Retrospettiva di ottobre'); await r.keyboard.press('Shift+1'); await r.waitForTimeout(400);
+  const clicNodo = (p, id) => p.locator('.react-flow__node[data-id=' + id + ']').click({ position: { x: 15, y: 15 } });
+  const menuAltro = async (p, voce) => { await p.locator('.barra-ogg').getByRole('button', { name: 'Altro' }).click(); await p.locator('.pop').getByText(voce, { exact: true }).click(); await p.waitForTimeout(300); };
+
+  console.log('Correzioni');
+  await prova('annulla e ripeti: pulsanti spenti finché non c\'è nulla da annullare', async () => {
+    vero(await r.locator('.strumenti [aria-label=Annulla]').isDisabled(), 'Annulla attivo senza modifiche'); await clicNodo(r, 'p0_1'); await r.keyboard.press('ArrowRight'); await r.waitForTimeout(300);
+    vero(!(await r.locator('.strumenti [aria-label=Annulla]').isDisabled()), 'Annulla spento dopo una modifica'); await r.keyboard.press('Control+z'); await r.waitForTimeout(300); vero(!(await r.locator('.strumenti [aria-label=Ripeti]').isDisabled()), 'Ripeti spento dopo un annulla'); await r.keyboard.press('Escape');
+  });
+  await prova('Canc su oggetti collegati: avviso con Annulla, un solo passo riporta oggetti e linee', async () => {
+    const n0 = await nodi(r), e0 = await archi(r); await clicNodo(r, 'p1_0'); await r.keyboard.down('Shift'); await clicNodo(r, 'p1_1'); await clicNodo(r, 'i1'); await r.keyboard.up('Shift'); await r.keyboard.press('Delete'); await r.waitForTimeout(400);
+    uguali(await nodi(r), n0 - 3, 'oggetti eliminati'); vero((await archi(r)) < e0, 'linee collegate eliminate'); vero(/3 oggetti eliminati/.test(await avvisi(r)), 'avviso: ' + await avvisi(r));
+    await r.locator('#toasts .tbtn', { hasText: 'Annulla' }).click(); await r.waitForTimeout(400); uguali(await nodi(r), n0, 'oggetti tornati'); uguali(await archi(r), e0, 'linee tornate con un solo annulla');
+  });
+  await prova('incolla di un testo lungo: il taglio a 2.000 caratteri viene detto', async () => {
+    const k = await nodi(r); await r.keyboard.press('Escape'); await r.mouse.move(700, 430);
+    await r.evaluate(() => { const dt = new DataTransfer(); dt.setData('text/plain', 'parola '.repeat(400)); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }); await r.waitForTimeout(400);
+    uguali(await nodi(r), k + 1, 'post-it creato'); vero(/primi 2\.000 caratteri/.test(await avvisi(r)), 'avviso del taglio: ' + await avvisi(r)); await r.keyboard.press('Control+z'); await r.waitForTimeout(300); uguali(await nodi(r), k, 'annullato');
+  });
+  await prova('commento eliminato: si recupera con Annulla', async () => {
+    await r.getByRole('button', { name: /Commenti/ }).click(); await r.waitForSelector('.pcom'); const k = await r.locator('.pcom').count();
+    await r.locator('.pcom .pazioni .btn', { hasText: 'Elimina' }).first().click(); await attendi(async () => (await r.locator('.pcom').count()) === k - 1, 'commento tolto');
+    await r.locator('#toasts .toast', { hasText: 'Commento eliminato' }).locator('.tbtn').click(); await attendi(async () => (await r.locator('.pcom').count()) === k, 'commento tornato'); await r.locator('.pann [aria-label=Chiudi]').click();
+  });
+  await prova('scala di opinione: risposte azzerate e rimesse con Annulla', async () => {
+    await clicNodo(r, 'sc'); const conta = () => r.locator('.react-flow__node[data-id=sc] .sc-av').count(), k = await conta(); vero(k >= 3, 'risposte di esempio: ' + k);
+    await r.locator('.barra-ogg .btn', { hasText: 'Azzera risposte' }).click(); await attendi(async () => (await conta()) === 0, 'risposte azzerate');
+    await r.locator('#toasts .toast', { hasText: 'risposte azzerate' }).locator('.tbtn').click(); await attendi(async () => (await conta()) === k, 'risposte tornate'); await r.keyboard.press('Escape');
+  });
+  await prova('timer e votazioni usano l\'ora comune (scarto del server)', async () => {
+    const d = await r.evaluate(() => { const N = window.N; N.Nuvola = N.Nuvola || {}; const prima = N.Nuvola.scarto; N.Nuvola.scarto = 90000; const x = N.I.adesso() - Date.now(); N.Nuvola.scarto = prima; return x; });
+    vero(Math.abs(d - 90000) < 50, 'scarto non applicato: ' + d);
+  });
+
+  console.log('Funzioni nuove');
+  await prova('seleziona simili: stesso tipo e colore, anche per il Lettore', async () => {
+    await r.keyboard.press('Escape'); await clicNodo(r, 'p0_0'); await menuAltro(r, 'Seleziona simili'); uguali(await selezionati(r), 3, 'post-it verdi selezionati'); vero(/3 oggetti/.test(await r.locator('.bsel-n').innerText()), 'barra della selezione');
+    const c2 = await nuovoCtx(), p = await entra(c2, 'Lettore', 'Retrospettiva di ottobre'); await clicNodo(p, 'p2_0'); await menuAltro(p, 'Seleziona simili'); uguali(await selezionati(p), 3, 'Lettore: post-it azzurri');
+    const f0 = await p.locator('.react-flow__node-cornice').count(); await p.keyboard.press('f'); await p.waitForTimeout(300); uguali(await p.locator('.react-flow__node-cornice').count(), f0, 'il Lettore non crea cornici'); await c2.close();
+  });
+  await prova('cornice attorno alla selezione: nasce intorno agli oggetti, si annulla in un passo', async () => {
+    const f0 = await r.locator('.react-flow__node-cornice').count(); uguali(await selezionati(r), 3, 'selezione della prova precedente');
+    const lim = await r.evaluate(() => { const b = Array.from(document.querySelectorAll('.react-flow__node.selected')).map((n) => n.getBoundingClientRect()); return { x0: Math.min(...b.map((q) => q.left)), y0: Math.min(...b.map((q) => q.top)), x1: Math.max(...b.map((q) => q.right)), y1: Math.max(...b.map((q) => q.bottom)) }; });
+    await r.locator('.strumenti').getByRole('button', { name: 'Cornice', exact: true }).click(); await r.waitForTimeout(400); uguali(await r.locator('.react-flow__node-cornice').count(), f0 + 1, 'cornice creata');
+    const c = await r.locator('.react-flow__node-cornice.selected').boundingBox(); vero(c && c.x < lim.x0 && c.y < lim.y0 && c.x + c.width > lim.x1 && c.y + c.height > lim.y1, 'la cornice non contiene la selezione: ' + JSON.stringify([c, lim]));
+    await r.keyboard.press('Control+z'); await r.waitForTimeout(300); uguali(await r.locator('.react-flow__node-cornice').count(), f0, 'annullata');
+    await r.keyboard.press('Escape'); await r.keyboard.press('f'); await r.waitForTimeout(300); const d = await r.locator('.react-flow__node-cornice.selected').boundingBox(); await r.keyboard.press('Control+z'); await r.waitForTimeout(300);
+    vero(d && Math.abs(d.width / d.height - 640 / 420) < 0.05, 'senza selezione la cornice ha la misura solita');
+  });
+  await prova('riepilogo in testo: negli appunti, cornice per cornice, i più votati per primi', async () => {
+    await r.keyboard.press('Escape'); await r.getByRole('button', { name: 'Esporta' }).click(); await r.getByText('Riepilogo in testo', { exact: true }).click(); await attendi(async () => /copiato negli appunti/.test(await avvisi(r)), 'avviso');
+    const t = await r.evaluate(() => navigator.clipboard.readText()), righe = t.split('\n');
+    uguali(righe[0], 'Retrospettiva di ottobre', 'titolo'); vero(/^Riepilogo del \d\d\/\d\d\/\d{4} \d\d:\d\d - 12 post-it$/.test(righe[1]), 'intestazione: ' + righe[1]);
+    const i = righe.indexOf('Cosa migliorare'); vero(i > 0 && righe[i + 1] === '- Troppe email (3 voti)' && righe[i + 2] === '- Documenti sparsi (2 voti)' && righe[i + 3] === '- Notifiche duplicate', 'ordine per voti: ' + righe.slice(i, i + 4).join(' | '));
+    vero(righe.indexOf('Impegni per novembre') > i && righe.indexOf('- Consegne puntuali (1 voto)') > 0, 'cornici e singolare'); vero(!/[\u2014\u00B7]/.test(t), 'caratteri vietati');
+  });
+  await prova('telefono: esportare apre la condivisione di sistema; se manca, si scarica', async () => {
+    const c3 = await nuovoCtx({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true });
+    await c3.addInitScript(() => { window.__cond = []; navigator.canShare = (d) => !!(d && d.files && d.files.length); navigator.share = (d) => { window.__cond.push(d.files ? d.files[0].name : 'testo:' + String(d.text).split('\n')[0]); return Promise.resolve(); }; });
+    const p = await entra(c3, 'Editor', 'Retrospettiva di ottobre'), esporta = async (voce) => { await p.locator('.azlav .btn[data-pop]').tap(); await p.locator('.pop').getByText(voce, { exact: true }).tap(); };
+    await esporta('Riepilogo in testo'); await esporta('Post-it in CSV'); await esporta('Lavagna intera in PNG'); await attendi(async () => (await p.evaluate(() => window.__cond.length)) === 3, 'tre condivisioni', 20000);
+    const l = await p.evaluate(() => window.__cond); vero(l[0] === 'testo:Retrospettiva di ottobre' && /post-it\.csv$/.test(l[1]) && /\.png$/.test(l[2]), 'condivisioni: ' + l.join(' | '));
+    await p.evaluate(() => { navigator.canShare = () => false; }); const [d] = await Promise.all([p.waitForEvent('download', { timeout: 20000 }), esporta('Post-it in CSV')]); vero(/\.csv$/.test(d.suggestedFilename()), 'ripiego sullo scaricamento'); await c3.close();
+  });
+
+  console.log('Telefono e temi');
+  await prova('telefono 360 e 390: banda della votazione, timer e presentazione stanno nello schermo', async () => {
+    for (const larg of [360, 390]) {
+      const c3 = await nuovoCtx({ viewport: { width: larg, height: larg === 360 ? 640 : 844 }, hasTouch: true, isMobile: true }), p = await entra(c3, 'Proprietario', 'Nomi per la nuova app');
+      const dentro = async (sel, nome) => { const q = await p.locator(sel).boundingBox(); vero(q && q.x >= 0 && q.x + q.width <= larg + 0.5, nome + ' fuori dallo schermo a ' + larg + ': ' + JSON.stringify(q)); return q; };
+      await p.getByRole('button', { name: 'Timer' }).tap(); await dentro('.tpanel', 'pannello del timer'); vero(await p.locator('.tpanel .btn', { hasText: '1 min' }).isVisible(), 'pulsante 1 min'); await p.getByRole('button', { name: 'Timer' }).tap();
+      await p.locator('.azlav .btn', { has: p.locator('.ic') }).first().tap(); if (await p.locator('.pann').count()) await p.locator('.pann .btn', { hasText: 'Nuova votazione' }).tap(); await p.getByRole('button', { name: 'Avvia votazione' }).tap(); await p.waitForSelector('.bvoto');
+      const bv = await dentro('.bvoto', 'banda della votazione'); vero(bv.width > 250 && bv.height < 110, 'banda schiacciata: ' + JSON.stringify(bv));
+      const leggibile = await p.evaluate(() => Array.from(document.querySelectorAll('.bvoto .btn')).every((b) => { const s = getComputedStyle(b), f = getComputedStyle(b.parentNode); return s.color !== s.backgroundColor && (s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.color !== f.backgroundColor); })); vero(leggibile, 'pulsanti della banda non leggibili');
+      await p.getByRole('button', { name: 'Termina' }).tap(); await p.waitForSelector('.pann'); await p.locator('.pann [aria-label=Chiudi]').tap();
+      await p.locator('.azlav [title=Presenta]').tap(); await p.waitForSelector('.bpres'); const bp = await dentro('.bpres', 'barra della presentazione'); vero(bp.height < 60, 'contatore andato a capo: ' + JSON.stringify(bp)); await p.locator('.bpres .btn', { hasText: 'Esci' }).tap();
+      const sc = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); vero(sc <= 0, 'scorrimento laterale a ' + larg + ': ' + sc); await c3.close();
+    }
+  });
+  await prova('lavagna vuota: il suggerimento propone l\'azione; alla chiusura l\'anteprima arriva nella pagina iniziale', async () => {
+    const c3 = await nuovoCtx({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true }), p = await entra(c3, 'Proprietario');
+    await p.evaluate(() => window.N.Shell.nuovo({ titolo: 'Vuota di prova' })); await p.waitForSelector('.suggerimento'); vero(/Tocca due volte/.test(await p.locator('.suggerimento').innerText()), 'testo per il tocco'); const q = await p.locator('.suggerimento').boundingBox(); vero(q.width > 220 && q.x >= 0 && q.x + q.width <= 360, 'riquadro: ' + JSON.stringify(q));
+    await p.locator('.suggerimento .btn').tap(); await p.waitForSelector('textarea.tmod'); await p.keyboard.type('Prima idea'); await p.locator('.react-flow__pane').tap({ position: { x: 30, y: 150 } }); await p.waitForTimeout(300); uguali(await p.locator('.suggerimento').count(), 0, 'suggerimento tolto');
+    await p.evaluate(() => { location.hash = '#/'; }); await p.waitForSelector('.home'); await attendi(async () => (await p.locator('.dcard', { hasText: 'Vuota di prova' }).locator('.conanteprima img').count()) === 1, 'anteprima nella pagina iniziale'); await c3.close();
+  });
+  await prova('tema scuro: inchiostro e linee si schiariscono, il dato salvato non cambia', async () => {
+    const c3 = await nuovoCtx({ colorScheme: 'dark' }), p = await entra(c3, 'Proprietario', 'Nomi per la nuova app');
+    const lum = (rgb) => { const m = rgb.match(/\d+/g).map(Number); return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255; };
+    const v = await p.evaluate(() => ({ tratto: getComputedStyle(document.querySelector('.react-flow__edge[data-id=c2] .react-flow__edge-path')).stroke, fondo: getComputedStyle(document.querySelector('.lav')).backgroundColor }));
+    vero(lum(v.tratto) - lum(v.fondo) > 0.5, 'linea color inchiostro poco leggibile sul fondo scuro: ' + JSON.stringify(v));
+    const salvato = await p.evaluate(async () => { const x = await window.N.D.iris.apri('i5-nomi'), c = window.N.I.modello(x.doc, { senzaUndo: true }).connettori.leggi('c2').colore; x.chiudi(); return c; }); uguali(salvato, '#16232E', 'colore salvato');
+    const c4 = await nuovoCtx(), q = await entra(c4, 'Proprietario', 'Nomi per la nuova app'), chiaro = await q.evaluate(() => getComputedStyle(document.querySelector('.react-flow__edge[data-id=c2] .react-flow__edge-path')).stroke); vero(lum(chiaro) < 0.2, 'nel tema chiaro resta inchiostro: ' + chiaro); await c3.close(); await c4.close();
+  });
+
+  console.log('Sicurezza');
+  const OSTILE = '"><img src=x onerror="window.__xss=1"><script>window.__xss=2</scr' + 'ipt>', JS = 'javascript:window.__xss=3';
+  await prova('contenuti ostili nel documento: niente viene eseguito, niente esce verso altri indirizzi', async () => {
+    const esterni = []; r.on('request', (q) => { if (!/^(http:\/\/localhost:8123\/|data:|blob:)/.test(q.url())) esterni.push(q.url()); });
+    await r.evaluate(() => { location.hash = '#/'; }); await r.waitForSelector('.home');
+    const id = await r.evaluate(async ({ OSTILE, JS }) => {
+      const N = window.N, Y = window.IrisLib.Y, d = await N.D.documenti.crea('iris', 'Ostile ' + OSTILE), x = await N.D.iris.apri(d.id), o = x.doc.getMap('oggetti'), k = x.doc.getMap('connettori'), brutto = 'red;background:url(https://tracciamento.invalid/p.png)';
+      const ymap = (v) => { const m = new Y.Map(); Object.keys(v).forEach((q) => m.set(q, v[q])); return m; };
+      x.doc.transact(() => {
+        o.set('h-post', ymap({ id: 'h-post', tipo: 'postit', x: 0, y: 0, w: 160, h: 140, testo: OSTILE, colore: brutto, autore: '__proto__', coloreTesto: 'url(https://tracciamento.invalid/t)', dim: '9999px' }));
+        o.set('h-forma', { id: 'altro-id', tipo: 'forma', x: 200, y: 0, w: 170, h: 90, forma: 'rett mfondo', testo: { toString: 1 }, colore: OSTILE, bordoColore: OSTILE, bordoStile: OSTILE });
+        o.set('h-link', ymap({ id: 'h-link', tipo: 'link', x: 0, y: 200, w: 280, h: 84, url: JS, titolo: OSTILE }));
+        o.set('h-link2', ymap({ id: 'h-link2', tipo: 'link', x: 300, y: 200, w: 280, h: 84, url: 'https://nautargo.com/ok', titolo: 'Buono' }));
+        o.set('h-file', ymap({ id: 'h-file', tipo: 'allegato', x: 0, y: 320, w: 260, h: 76, file: OSTILE, nome: OSTILE + '.pdf', mime: 'text/html' + OSTILE, dimensione: 'tanto' }));
+        o.set('h-img', ymap({ id: 'h-img', tipo: 'immagine', x: 300, y: 320, w: 100, h: 80, file: JS }));
+        o.set('h-corn', ymap({ id: 'h-corn', tipo: 'cornice', x: -40, y: -60, w: 700, h: 520, testo: OSTILE, colore: 'url(https://tracciamento.invalid/c)' }));
+        o.set('h-dis', ymap({ id: 'h-dis', tipo: 'disegno', x: 0, y: 420, w: 'largo', h: -5, punti: OSTILE, colore: OSTILE, spessore: 'x', opacita: 9 }));
+        o.set('h-emoji', ymap({ id: 'h-emoji', tipo: 'emoji', x: 450, y: 0, w: 64, h: 64, emoji: { a: 1 } }));
+        o.set('h-scala', ymap({ id: 'h-scala', tipo: 'scala', x: 0, y: 560, w: 600, h: 170, domanda: OSTILE, sinistra: 7, destra: OSTILE }));
+        o.set('h-ignoto', ymap({ id: 'h-ignoto', tipo: 'constructor', x: 'a', y: null }));
+        o.set('h-numero', 42); o.set('__proto__', ymap({ id: '__proto__', tipo: 'postit', x: 0, y: 0, w: 10, h: 10 })); o.set('toString', ymap({ tipo: 'postit' }));
+        k.set('h-c1', ymap({ id: 'h-c1', da: 'h-post', a: 'h-forma', daH: OSTILE, aH: 'r', colore: OSTILE, tipo: OSTILE, inizio: '__proto__', fine: OSTILE, spessore: 'grosso', stile: OSTILE, testo: OSTILE }));
+        k.set('h-c2', 'nulla'); k.set('constructor', ymap({ da: 'h-post', a: 'h-link' }));
+        x.doc.getMap('voti').set('__proto__|p-simo', 1); x.doc.getMap('voti').set('h-post|' + OSTILE, 1); x.doc.getMap('risposte').set('__proto__|inquinato', 0.5); x.doc.getMap('risposte').set('h-scala|p-simo', 'tanto'); x.doc.getMap('risposte').set('h-scala|' + OSTILE, 0.4);
+        const se = x.doc.getMap('sessione'); se.set('timer', { fine: OSTILE, resto: {}, da: 5 }); se.set('voto', { id: 7, stato: OSTILE }); se.set('votoRisultati', { il: OSTILE, partecipanti: { a: 1 }, totale: 'x', classifica: { length: 2, 0: 1 } });
+      }, 'azione');
+      await N.D.iris.commenta(d.id, 'h-post', OSTILE); await N.D.iris.commenta(d.id, '__proto__', 'su un oggetto che non esiste');
+      await new Promise((ok) => setTimeout(ok, 500)); x.chiudi(); return d.id;
+    }, { OSTILE, JS });
+    await r.evaluate(() => { window.__aperti = []; window.open = (u) => { window.__aperti.push(String(u)); return null; }; });
+    await r.evaluate((id) => { location.hash = '#/d/' + id; }, id); await r.waitForSelector('.react-flow__node', { timeout: 15000 }); await r.waitForTimeout(700);
+    uguali(await r.locator('.lav').count(), 1, 'la lavagna non si è aperta'); vero((await nodi(r)) >= 10, 'oggetti disegnati: ' + await nodi(r)); vero(await r.locator('.postit', { hasText: 'onerror' }).count() === 1, 'il testo ostile si vede come testo');
+    uguali(await r.evaluate(() => document.querySelectorAll('.lav img[src=x], .lav script, .mfondo').length), 0, 'elementi iniettati');
+    const stile = await r.evaluate(() => { const p = document.querySelector('.react-flow__node[data-id=h-post] .postit'), c = document.querySelector('.react-flow__node[data-id=h-corn] .cornice'); return (p.getAttribute('style') || '') + ' | ' + (c.getAttribute('style') || '') + ' | ' + getComputedStyle(p).backgroundImage + ' | ' + getComputedStyle(c).backgroundImage; }); vero(!/url\(|tracciamento/.test(stile), 'stile iniettato: ' + stile);
+    /* si prova ogni punto in cui questi dati compaiono: barre, link, pannelli, ricerca, esportazioni, pagina iniziale */
+    vero(await r.locator('.react-flow__node[data-id=h-link] .btn', { hasText: 'Apri' }).isDisabled(), 'link javascript: apribile'); await r.locator('.react-flow__node[data-id=h-link2] .btn', { hasText: 'Apri' }).click();
+    await r.keyboard.press('Control+a'); await r.waitForTimeout(300); await r.keyboard.press('Escape'); await r.locator('.react-flow__node[data-id=h-post]').click({ position: { x: 80, y: 110 } }); await r.waitForSelector('.barra-ogg'); await r.locator('.barra-ogg').getByRole('button', { name: 'Commenta' }).click(); await r.waitForSelector('.pcom'); await r.locator('.pann [aria-label=Chiudi]').click();
+    await r.getByRole('button', { name: /Commenti/ }).click(); await r.waitForSelector('.pcom'); await r.locator('.pann [aria-label=Chiudi]').click();
+    await r.keyboard.press('Control+f'); await r.fill('.pann input[type=search]', 'onerror'); await r.waitForTimeout(300); vero(await r.locator('.pann .pvoto').count() >= 2, 'ricerca'); await r.keyboard.press('Escape');
+    await r.getByRole('button', { name: 'Cornici', exact: true }).click(); await r.waitForSelector('.pcorn'); await r.locator('.pann [aria-label=Chiudi]').click();
+    await r.getByRole('button', { name: /Vot[ai]/ }).first().click(); await r.waitForTimeout(300); if (await r.locator('.modale').count()) await r.keyboard.press('Escape'); if (await r.locator('.pann').count()) await r.locator('.pann [aria-label=Chiudi]').click();
+    await r.getByRole('button', { name: 'Vista' }).click(); await r.getByText('Mostra gli autori dei post-it').click(); await r.getByRole('button', { name: 'Vista' }).click(); await r.getByText('Mostra la minimappa').click(); await r.waitForTimeout(300);
+    for (const voce of ['Riepilogo in testo', 'Post-it in CSV', 'Lavagna intera in PNG']) { await r.getByRole('button', { name: 'Esporta' }).click(); await r.getByText(voce, { exact: true }).click(); await r.waitForTimeout(voce === 'Lavagna intera in PNG' ? 2500 : 400); }
+    await r.evaluate(() => { location.hash = '#/'; }); await r.waitForSelector('.home'); await attendi(async () => (await r.locator('.dcard', { hasText: 'Ostile' }).locator('.conanteprima img').count()) === 1, 'anteprima della lavagna ostile'); await r.waitForTimeout(300);
+    const esito = await r.evaluate(() => ({ xss: window.__xss, aperti: window.__aperti, inquinato: ({}).inquinato, x: ({}).x, anteprime: document.querySelectorAll('.dico svg image, .dico script, .dico img[src=x]').length }));
+    uguali(esito.xss, undefined, 'codice eseguito (window.__xss)'); uguali(esito.inquinato, undefined, 'Object.prototype inquinato'); uguali(esito.x, undefined, 'Object.prototype.x'); uguali(esito.anteprime, 0, 'anteprima con elementi estranei');
+    vero(esito.aperti.length === 1 && esito.aperti[0] === 'https://nautargo.com/ok', 'indirizzi aperti: ' + JSON.stringify(esito.aperti)); uguali(esterni.length, 0, 'richieste verso altri indirizzi: ' + esterni.join(', '));
+    await r.evaluate(() => { const N = window.N; N.I.salvaPref('autori', false); N.I.salvaPref('mappa', false); });
+  });
+  await prova('funzioni di validazione: colori, indirizzi, oggetti e sessione', async () => {
+    const v = await r.evaluate(({ OSTILE, JS }) => { const I = window.N.I, o = I.pulisciOggetto('k', { id: 'x', tipo: 'forma', x: Infinity, y: '3', w: -1, h: 1e9, forma: 'mfondo', colore: 'trasparente', bordoSpessore: 999, testo: 5 }), e = I.pulisciConnettore('e', null);
+      return { c: [I.colore('#abc'), I.colore('#A1B2C3'), I.colore('#a1b2c3d4'), I.colore('red', 'no'), I.colore('#12', 'no'), I.colore('#ffffff;x', 'no'), I.colore(OSTILE, 'no'), I.colore({}, 'no')], u: [I.urlSicuro('https://nautargo.com/a b'), I.urlSicuro('mailto:a@esempio.it'), I.urlSicuro(JS), I.urlSicuro('data:text/html,x'), I.urlSicuro(' JaVaScRiPt:alert(1)'), I.urlSicuro('//nautargo.com'), I.urlSicuro(7)], o, e, ignoto: I.pulisciOggetto('k', { tipo: '__proto__' }).tipo }; }, { OSTILE, JS });
+    uguali(v.c.join(','), '#abc,#A1B2C3,#a1b2c3d4,no,no,no,no,no', 'colori'); uguali(v.u.join(','), 'https://nautargo.com/a%20b,mailto:a@esempio.it,,,,,', 'indirizzi');
+    vero(v.o.id === 'k' && v.o.x === 0 && v.o.y === 0 && v.o.w === 1 && v.o.h === 20000 && v.o.forma === 'rett' && v.o.colore === 'trasparente' && v.o.bordoSpessore === 20 && v.o.testo === '5', 'oggetto: ' + JSON.stringify(v.o)); vero(v.e.id === 'e' && v.e.da === '' && v.e.daH === 'auto' && v.e.testo === '', 'connettore: ' + JSON.stringify(v.e)); uguali(v.ignoto, 'testo', 'tipo sconosciuto');
+  });
+  await prova('presenza malformata di un altro client: la lavagna resta in piedi e la scarta', async () => {
+    await apri(r, 'Nomi per la nuova app'); await attendi(async () => (await r.locator('.pres-lav .pav-l.io').count()) === 1, 'il proprio avatar c\'è anche da soli'); const base = await r.locator('.pres-lav .pav-l').count();
+    const pe = await A.pagina(cr, errori); await pe.goto(A.URL); await pe.waitForSelector('.acard'); await pe.getByRole('button', { name: /Editor/ }).first().click(); await pe.waitForSelector('.home');
+    await pe.evaluate(async () => { const x = await window.N.D.iris.apri('i5-nomi'); window.__aw = x.awareness; });
+    const manda = async (stato) => { await pe.evaluate((st) => window.__aw.setLocalState(st), stato); await r.waitForTimeout(250); uguali(await r.locator('.lav .react-flow').count(), 1, 'la lavagna è caduta con lo stato ' + JSON.stringify(stato).slice(0, 80)); };
+    await manda({ utente: 'testo' }); await manda({ utente: null, cursore: { x: 1, y: 1 } }); await manda(7); await manda({ utente: {}, cursore: 'qui' });
+    await manda({ utente: { id: { a: 1 }, nome: { toString: null }, colore: 'url(https://tracciamento.invalid/a)' }, cursore: { x: 'NaN', y: {} }, vista: { x: 0, y: 0, w: 0, h: -1 }, selezione: { ids: 5 }, reazione: { id: 'r1', e: { a: 1 }, x: 1, y: 2 }, richiamo: { id: { a: 1 } }, presenta: 'si' });
+    await manda({ utente: { id: 'p-x', nome: OSTILE + 'x'.repeat(500), colore: OSTILE }, cursore: { x: 1e308, y: -1e308 }, vista: 'tutta', selezione: { ids: [1, null, { a: 1 }, 'n1'].concat(new Array(500).fill('n2')) }, reazione: { id: 'r2', e: OSTILE, x: 0, y: 0 }, richiamo: { id: 'q-1', vista: OSTILE }, presenta: { cornice: {} } });
+    await attendi(async () => (await r.locator('.segui-pill').count()) === 1, 'il richiamo valido arriva comunque'); const pill = await r.locator('.segui-pill').innerText(); vero(pill.length < 120 && /onerror/.test(pill), 'nome accorciato e mostrato come testo: ' + pill.length);
+    uguali(await r.evaluate(() => window.__xss), undefined, 'codice eseguito dalla presenza'); uguali(await r.locator('.reaz').count(), 0, 'reazione non prevista mostrata'); uguali(await r.locator('.lav img[src=x]').count(), 0, 'elementi iniettati');
+    await r.locator('.segui-pill .btn').click(); await manda({ utente: { id: 'p-giulia', nome: 'Giulia', colore: '#2F9184' }, cursore: { x: 100, y: 100 }, reazione: { id: 'r3', e: '🎉', x: 100, y: 100 } });
+    await attendi(async () => (await r.locator('.reaz').count()) === 1 && (await r.locator('.pres-lav .pav-l').count()) === base + 1, 'lo stato valido si vede: cursore, reazione e avatar'); await pe.close();
+    await clicNodo(r, 'n2'); await r.keyboard.press('ArrowRight'); await r.keyboard.press('Control+z'); await r.keyboard.press('Escape'); uguali(await r.locator('.strumenti').count(), 1, 'la lavagna risponde ancora');
+  });
+  await cr.close();
+
   vero(errori.length === 0, 'errori in console:\n' + errori.slice(0, 5).join('\n')); 
   await b.close();
   if (falliti.length) { console.error('\nFALLITI ' + falliti.length + ' su ' + n + ':\n - ' + falliti.join('\n - ')); process.exit(1); }

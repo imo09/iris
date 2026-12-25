@@ -1,5 +1,6 @@
-/* iris - service worker: cache dell'app per l'uso offline. Aggiornato a mano: l'elenco è verificato da prove/controlli.js */
-const VERSION = 'iris-0.5-20261224-1';
+/* iris - service worker: l'elenco dei file da tenere per l'uso senza rete, verificato da prove/controlli.js.
+   Il comportamento è in nucleo/servizio.js, nome e versione in versione.js */
+importScripts('versione.js', 'nucleo/servizio.js');
 const ASSETS = [
   'css/iris.css',
   'fonts/Poppins-600.woff2',
@@ -33,25 +34,17 @@ const ASSETS = [
   'js/template.js',
   'manifest.webmanifest',
   'nucleo/aiuto.js',
+  'nucleo/avvio.js',
   'nucleo/config.js',
   'nucleo/dati.js', 'nucleo/dati-nuvola.js',
   'nucleo/kv.js',
+  'nucleo/servizio.js',
   'nucleo/shell.js',
   'nucleo/stile.css',
   'nucleo/ui.js',
   'nucleo/util.js',
   'vendor/iris-lib.js',
-  'vendor/xyflow.css'
+  'vendor/xyflow.css',
+  'versione.js'
 ];
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS.map((a) => './' + a))).then(() => self.skipWaiting())); });
-self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
-self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
-  const url = new URL(e.request.url);
-  if (url.origin !== location.origin) return;
-  if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).then((r) => { const c = r.clone(); caches.open(VERSION).then((x) => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request).then((r) => r || caches.match('./index.html'))));
-    return;
-  }
-  e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request).then((resp) => { if (resp.ok) { const c = resp.clone(); caches.open(VERSION).then((x) => x.put(e.request, c)); } return resp; })));
-});
+N.servizio(ASSETS);

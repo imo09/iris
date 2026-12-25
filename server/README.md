@@ -11,11 +11,15 @@ Server su Cloudflare usato dalle due app quando `N.CONFIG.api` è valorizzato (`
 
 ## Regole principali
 
-1. **Accesso**: codice di 6 cifre valido 10 minuti, 60 secondi tra un invio e l'altro, 5 tentativi per codice, 6 codici all'ora per email, tetto giornaliero di 280 email. Di codici, link e sessioni si conserva solo l'impronta. La sessione dura 60 giorni dall'ultimo uso.
-2. **Ruoli**: Proprietario, Editor, Lettore, controllati dal Worker a ogni chiamata. Il Lettore legge, commenta e non modifica; sulla lavagna i suoi aggiornamenti sono rifiutati.
-3. **Riservatezza**: si vedono nome ed email solo delle persone con cui si condivide un documento e dei contatti in rubrica.
-4. **Origini ammesse**: `https://iris.nautargo.com` e `https://zeno.nautargo.com` (più quelle della variabile `ORIGINI`, solo in locale).
-5. **Limiti**: file fino a 5 MB, 100 MB di file per documento, 1.000 documenti per persona, 500 contatti.
+1. **Accesso**: codice di 6 cifre valido 10 minuti, 60 secondi tra un invio e l'altro, 5 tentativi per codice, 6 codici all'ora per email. Il codice vale solo dal browser che lo ha chiesto (la "richiesta"): i tentativi di un estraneo non lo consumano, e il link dell'email resta valido anche a tentativi esauriti. Di codici, link e sessioni si conserva solo l'impronta. La sessione dura 60 giorni dall'ultimo uso.
+   Tetti giornalieri delle email: 280 in tutto, 150 verso indirizzi mai visti, 30 per rete di provenienza.
+2. **Ruoli**: Proprietario, Editor, Lettore, controllati dal Worker a ogni chiamata. Il Lettore legge, commenta e non modifica; sulla lavagna i suoi aggiornamenti sono rifiutati. Una connessione in tempo reale si chiude quando la sessione finisce o l'accesso viene tolto (ricontrollo ogni 5 minuti).
+3. **Riservatezza**: l'email di una persona la vedono solo lei, chi l'ha in rubrica e il proprietario dei documenti di cui è membro; gli altri collaboratori vedono nome e immagine. La rubrica non dice se un indirizzo è iscritto.
+4. **Dati dal client**: gli identificativi accettano solo lettere, cifre, trattino e trattino basso (64 caratteri); tipo delle colonne, colori e opzioni hanno una forma obbligata; la chiave `__proto__` si scarta all'ingresso. Il server non interpreta gli aggiornamenti della lavagna: li conserva e li inoltra.
+5. **Cestino**: un documento nel cestino si legge ma non si modifica; da lì il proprietario può eliminarlo per sempre.
+6. **Origini ammesse**: `https://iris.nautargo.com` e `https://zeno.nautargo.com` (più quelle della variabile `ORIGINI`, solo in locale).
+7. **Limiti**: file fino a 5 MB, 100 MB di file per documento e 1 GB per proprietario, 1.000 documenti per persona, 500 contatti, 100 viste salvate, 50 inviti in attesa per documento, 3.000 commenti per documento, 600 chiamate al minuto per persona.
+8. **Funzioni oltre l'adattatore locale**: `condivisione.esci` (uscire da un documento), `documenti.distruggi` (eliminazione definitiva dal cestino), `profilo.elimina` (eliminazione del conto), `accesso.esciOvunque` (chiude tutte le sessioni).
 
 ## Configurazione
 
@@ -38,9 +42,11 @@ Server su Cloudflare usato dalle due app quando `N.CONFIG.api` è valorizzato (`
 
 ## Prove
 
-1. `node prove/server.mjs` (in questa cartella): 102 controlli su accesso, ruoli, condivisione, file, zeno, iris e tempo reale.
+1. `node prove/server.mjs` (in questa cartella): 129 controlli su accesso, ruoli, riservatezza, condivisione, file, zeno, iris, tempo reale, dati ostili, cestino ed eliminazione.
 2. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
 
 ## Pubblicazione
 
 `npx wrangler deploy` da questa cartella, dopo `npx wrangler login`. Lo schema si riapplica con `npx wrangler d1 execute nucleo --remote --file schema.sql` (crea solo ciò che manca).
+
+Aggiornamenti dello schema su un database già creato: 25/12/2026, `ALTER TABLE codici ADD COLUMN richiesta TEXT;`.
