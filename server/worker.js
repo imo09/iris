@@ -100,7 +100,8 @@ async function mandaEmail(c, email, codice, link) {
   if ((await conta('ip:' + giorno + ':' + ipChiave(c.ip))).n > CFG.codiciIpGiorno) throw new Err('attesa', 'Troppe richieste da questa rete oggi: riprova domani', { attesa: 3600 });
   if (!(await uno(c.env, 'SELECT 1 AS x FROM profili WHERE email = ?', email)) && (await conta('nuove:' + giorno)).n > CFG.emailNuoveGiorno) throw new Err('attesa', 'Troppe nuove iscrizioni oggi: riprova domani', { attesa: 3600 });
   if ((await conta('email:' + giorno)).n > CFG.emailGiorno) throw new Err('attesa', 'Troppi accessi richiesti oggi: riprova domani', { attesa: 3600 });
-  await fai(c.env, 'DELETE FROM contatori WHERE chiave < ? AND chiave LIKE \'email:%\'', 'email:' + giorno);
+  /* i contatori dei giorni passati si cancellano: gli indirizzi di rete non restano oltre la giornata */
+  await fai(c.env, 'DELETE FROM contatori WHERE (chiave LIKE \'email:%\' AND chiave < ?1) OR (chiave LIKE \'nuove:%\' AND chiave < ?2) OR (chiave LIKE \'ip:%\' AND chiave < ?3)', 'email:' + giorno, 'nuove:' + giorno, 'ip:' + giorno);
   const base = c.origine && origini(c.env).includes(c.origine) ? c.origine : (APP[c.app] || APP.iris).url, mitt = mittente(c.env);
   const corpo = corpoEmail(codice, base + '/#/accesso/' + link, mitt);
   const r = await fetch('https://api.brevo.com/v3/smtp/email', {
