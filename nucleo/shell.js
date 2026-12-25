@@ -68,8 +68,9 @@
       if (Shell.vista && (rt.r !== 'd' || !Shell.doc || rt.id !== Shell.doc.id)) { try { Shell.vista.chiudi && Shell.vista.chiudi(); } catch (e) { console.error(e); } Shell.vista = null; Shell.doc = null; Pres.esci(); }
       if (!Shell.utente) {
         if (rt.r === 'invito') { try { sessionStorage.setItem('np:invito', rt.id); } catch (e) { /* */ } }
-        if (rt.r === 'accesso' && rt.id) { try { return Shell.entrato(await D.accesso.verificaLink(rt.id)); } catch (e) { Shell.vai(''); return Shell.accesso(root, e.message); } }
-        return Shell.accesso(root);
+        if (rt.r === 'accesso' && rt.id) { try { return Shell.entrato(await D.accesso.verificaLink(rt.id)); } catch (e) { Shell.errAccesso = e.message; return Shell.vai(''); } }
+        const err = Shell.errAccesso; Shell.errAccesso = null;
+        return Shell.accesso(root, err);
       }
       if (rt.r === 'accesso') return Shell.vai('');
       if (rt.r === 'invito') {
@@ -119,9 +120,9 @@
     },
     popStato(b) {
       const p = UI.pop(b, '<div class="pstato"><p class="ey">Sincronizzazione ' + Shell.i('sincronizzazione') + '</p><p>' + (Sync.offline ? 'Sei offline: le modifiche restano in coda e partono al rientro.' : Sync.attesa ? 'Ci sono modifiche in coda, in invio.' : 'Tutte le modifiche sono salvate.') + '</p>' +
-        '<label class="sw"><input type="checkbox" ' + (Sync.offline ? 'checked' : '') + '><span>Simula offline</span></label>' +
-        '<p class="muted small">Modalità prova: i dati restano in questo browser. Apri l\'app in due schede, anche con utenti diversi, per vedere tempo reale, presenza e conflitti.</p></div>', { destra: true });
-      p.querySelector('input').onchange = (e) => { Sync.imposta({ offline: e.target.checked }); if (!e.target.checked) Pres.batti(); UI.toast(e.target.checked ? 'Offline simulato: le modifiche vanno in coda' : 'Di nuovo online'); };
+        (D.modo === 'prova' ? '<label class="sw"><input type="checkbox" ' + (Sync.offline ? 'checked' : '') + '><span>Simula offline</span></label>' +
+        '<p class="muted small">Modalità prova: i dati restano in questo browser. Apri l\'app in due schede, anche con utenti diversi, per vedere tempo reale, presenza e conflitti.</p>' : '<p class="muted small">I documenti sono salvati sul server di nautargo e si aggiornano in tempo reale tra i dispositivi.</p>') + '</div>', { destra: true });
+      const sim = p.querySelector('input'); if (sim) sim.onchange = (e) => { Sync.imposta({ offline: e.target.checked }); if (!e.target.checked) Pres.batti(); UI.toast(e.target.checked ? 'Offline simulato: le modifiche vanno in coda' : 'Di nuovo online'); };
     },
     menuMe(b) {
       const u = Shell.utente;
@@ -160,7 +161,7 @@
       const vecchi = !profili.length && utentiProva.length ? '<p class="ey">Prova rapida, entra come</p><div class="plist">' + utentiProva.map((p) => '<button class="btn pv" data-u="' + p.id + '">' + UI.avatar(p, 26) + '<span>' + esc(p.nome) + '</span></button>').join('') + '</div>' : '';
       root.innerHTML = '<div class="accesso"><div class="acard"><div class="abrand">' + c.logo + '<span class="abt"><b class="wm">' + esc(c.nome) + '</b><small>nautargo</small></span></div><p class="muted">' + esc(c.motto) + '</p>' +
         '<div id="passo"></div>' +
-        (profili.length ? '<div class="prova"><p class="ey">Prova senza email</p><p class="muted small">Ogni pulsante ti fa entrare con un ruolo diverso sulle lavagne di esempio</p><div class="plist">' + bott + '</div></div>' : vecchi ? '<div class="prova">' + vecchi + '</div>' : '') +
+        (profili.length ? '<div class="prova"><p class="ey">Prova senza email</p><p class="muted small">Ogni pulsante ti fa entrare con un ruolo diverso sui documenti di esempio</p><div class="plist">' + bott + '</div></div>' : vecchi ? '<div class="prova">' + vecchi + '</div>' : '') +
         '<p class="muted small piede"><b>nautargo</b> - ' + (prova ? 'modalità prova: i dati restano su questo dispositivo' : 'accesso sicuro con codice via email') + '</p></div></div>';
       const passo = U.$('#passo'); let conto = null;
       const errore = (el, msg) => { let e = passo.querySelector('.aerr'); if (!e) { e = document.createElement('p'); e.className = 'aerr'; e.setAttribute('role', 'alert'); el.parentNode.insertBefore(e, el.nextSibling); } e.textContent = msg; if (el.focus) el.focus(); };

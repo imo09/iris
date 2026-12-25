@@ -1,6 +1,7 @@
-/* iris - apertura del documento Yjs di una lavagna (punti 145, 184, 280), adattatore "locale":
-   copia sul dispositivo con y-indexeddb, tempo reale e cursori tra schede con BroadcastChannel.
-   In produzione lo stesso compito lo farà y-supabase; il resto di iris non cambia. */
+/* iris - apertura del documento Yjs di una lavagna (punti 145, 184, 280).
+   La copia sul dispositivo è sempre di y-indexeddb. Il tempo reale e i cursori passano, in modalità prova,
+   tra schede dello stesso browser con BroadcastChannel (ProviderSchede); con il server, dalla connessione
+   del documento (ProviderNuvola). Il resto di iris non cambia. */
 (function (N) {
   'use strict';
   const L = window.IrisLib, Y = L.Y, AW = L.awareness;
@@ -32,21 +33,77 @@
     chiudi() { this.esciAw(); this.doc.off('update', this.suUp); this.aw.off('update', this.suAw); N.Sync.asc = N.Sync.asc.filter((f) => f !== this.suSync); if (this.bc) this.bc.close(); }
   }
 
+  /* tempo reale con il server (server/worker.js, oggetto Documento). Messaggi binari: il primo byte è il tipo,
+     0 aggiornamento Yjs, 1 presenza, 2 copia compatta (4 byte di sequenza e poi lo stato completo).
+     Il server conserva gli aggiornamenti senza interpretarli: quando sono molti, un client gli manda la copia compatta. */
+  const COMPATTA = 150;
+  const cornice = (tipo, dati) => { const o = new Uint8Array(dati.length + 1); o[0] = tipo; o.set(dati, 1); return o; };
+  class ProviderNuvola {
+    constructor(doc, stanza, awareness, puoScrivere) {
+      this.doc = doc; this.aw = awareness; this.scrive = puoScrivere; this.sinc = false; this.iniz = []; this.coda = []; this.tUp = null; this.awIds = new Set(); this.tAw = null;
+      this.pronto = new Promise((ok) => { this.fatto = ok; });
+      this.ch = N.Nuvola.canale(stanza);
+      /* gli aggiornamenti locali partono a gruppi; quelli fatti senza rete li recupera il confronto alla riconnessione */
+      this.suUp = (u, origine) => { if (origine === this || !this.sinc || !this.scrive) return; this.coda.push(u); if (!this.tUp) this.tUp = setTimeout(() => this.svuota(), 60); };
+      this.suAw = ({ added, updated, removed }, origine) => { if (origine !== 'local') return; added.concat(updated, removed).forEach((id) => this.awIds.add(id)); if (!this.tAw) this.tAw = setTimeout(() => this.svuotaAw(), 80); };
+      doc.on('update', this.suUp); awareness.on('update', this.suAw);
+      this.stacca = this.ch.on((m) => this.ricevi(m));
+      if (this.ch.aperto) this.saluta();
+    }
+    saluta() { this.sinc = false; this.iniz = []; this.ch.invia({ t: 'ciao', cid: this.doc.clientID, y: true }); }
+    svuota() { clearTimeout(this.tUp); this.tUp = null; if (!this.coda.length) return; const u = this.coda.length === 1 ? this.coda[0] : Y.mergeUpdates(this.coda); this.coda = []; if (this.sinc) this.ch.invia(cornice(0, u)); }
+    svuotaAw() { clearTimeout(this.tAw); this.tAw = null; const ids = Array.from(this.awIds); this.awIds.clear(); if (ids.length && this.ch.aperto) this.ch.invia(cornice(1, AW.encodeAwarenessUpdate(this.aw, ids))); }
+    mioStato() { if (this.aw.getLocalState()) this.ch.invia(cornice(1, AW.encodeAwarenessUpdate(this.aw, [this.doc.clientID]))); }
+    ricevi(m) {
+      if (m.t === 'aperto') return this.saluta();
+      if (m.t === 'chiuso') { this.sinc = false; AW.removeAwarenessStates(this.aw, Array.from(this.aw.getStates().keys()).filter((k) => k !== this.doc.clientID), this); return; }
+      if (m.t === 'bin') {
+        const d = m.dati.subarray(1);
+        if (m.dati[0] === 0) { if (!this.sinc) this.iniz.push(d); Y.applyUpdate(this.doc, d, this); }
+        else if (m.dati[0] === 1) AW.applyAwarenessUpdate(this.aw, d, this);
+        return;
+      }
+      if (m.t === 'pronto') {
+        /* ricostruisce ciò che il server ha, per mandargli solo ciò che gli manca (per esempio le modifiche fatte senza rete) */
+        const srv = new Y.Doc(); this.iniz.forEach((u) => Y.applyUpdate(srv, u)); this.iniz = [];
+        const uguali = Y.equalSnapshots(Y.snapshot(srv), Y.snapshot(this.doc)), sv = Y.encodeStateVector(srv); srv.destroy();
+        this.coda = []; clearTimeout(this.tUp); this.tUp = null; this.sinc = true;
+        if (this.scrive) {
+          if (!uguali) this.ch.invia(cornice(0, Y.encodeStateAsUpdate(this.doc, sv)));
+          if (m.n > COMPATTA) { const s = Y.encodeStateAsUpdate(this.doc), c = new Uint8Array(s.length + 5); c[0] = 2; new DataView(c.buffer).setUint32(1, m.seq); c.set(s, 5); this.ch.invia(c); }
+        }
+        if (typeof m.ora === 'number') N.Nuvola.scarto = m.ora - Date.now();
+        this.mioStato(); this.ch.invia({ t: 'awq' }); this.fatto(true); return;
+      }
+      if (m.t === 'awq') return this.mioStato();
+      if (m.t === 'via' && m.cid != null) return AW.removeAwarenessStates(this.aw, [m.cid], this);
+      if (m.t === 'rifiuto' && !this.avvisato) { this.avvisato = true; if (N.UI) N.UI.toast(m.motivo || 'Modifica rifiutata dal server', 'bad'); }
+    }
+    chiudi() {
+      this.svuota(); clearTimeout(this.tAw);
+      this.ch.invia(cornice(1, AW.encodeAwarenessUpdate(this.aw, [this.doc.clientID], new Map([[this.doc.clientID, null]]))));
+      this.doc.off('update', this.suUp); this.aw.off('update', this.suAw); this.stacca(); this.ch.chiudi(); this.fatto(false);
+    }
+  }
+
   /* apre la lavagna: restituisce il documento già collegato, la presenza (awareness) e una funzione di chiusura */
   D.iris.apri = async function (id) {
-    await D.documenti.apri(id);
+    const info = await D.documenti.apri(id), nuvola = D.modo === 'nuvola';
     const doc = new Y.Doc();
     const idb = new L.IndexeddbPersistence('iris-lavagna:' + id, doc);
     await Promise.race([idb.whenSynced, new Promise((ok) => setTimeout(ok, 2500))]);
     const awareness = new AW.Awareness(doc);
-    const prov = new ProviderSchede(doc, id, awareness);
+    const prov = nuvola ? new ProviderNuvola(doc, id, awareness, info.ruolo !== 'lettore') : new ProviderSchede(doc, id, awareness);
+    /* con il server si aspetta il primo allineamento, così la lavagna non si apre vuota; senza rete si lavora sulla copia locale */
+    if (nuvola) await Promise.race([prov.pronto, new Promise((ok) => setTimeout(ok, 4000))]);
+    const staccaRuolo = nuvola ? D.on(async (m) => { if (m.cosa === 'membri' && m.doc === id) { try { prov.scrive = (await D.documenti.apri(id)).ruolo !== 'lettore'; } catch (e) { prov.scrive = false; } } }) : null;
     let tocco = null;
     const suModifica = (u, origine) => { if (origine === 'azione' || origine === 'locale') { clearTimeout(tocco); tocco = setTimeout(() => D.documenti.tocca(id).catch(() => {}), 1500); } };
     doc.on('update', suModifica);
-    return { doc, awareness, chiudi() { doc.off('update', suModifica); prov.chiudi(); awareness.destroy(); idb.destroy(); doc.destroy(); } };
+    return { doc, awareness, chiudi() { doc.off('update', suModifica); if (staccaRuolo) staccaRuolo(); prov.chiudi(); awareness.destroy(); idb.destroy(); doc.destroy(); } };
   };
   /* stato completo (per backup e versioni) e scrittura di uno stato in una lavagna nuova */
   D.iris.stato = async function (id) { const x = await D.iris.apri(id); const s = Y.encodeStateAsUpdate(x.doc); x.chiudi(); return s; };
   D.iris.scriviStato = async function (id, stato) { const x = await D.iris.apri(id); Y.applyUpdate(x.doc, stato, 'azione'); await new Promise((ok) => setTimeout(ok, 300)); x.chiudi(); };
-  N.IrisSync = { ProviderSchede };
+  N.IrisSync = { ProviderSchede, ProviderNuvola };
 })(window.N = window.N || {});

@@ -14,7 +14,7 @@ elenca('js').concat(elenca('nucleo')).filter((f) => f.endsWith('.js') && !inPagi
 /* 2) testi e codice: caratteri vietati, indirizzi esterni, sintassi */
 const sorgenti = serviti.filter((f) => /\.(js|css|html|webmanifest)$/.test(f) && !f.startsWith('vendor/')).concat(fs.readdirSync(R).filter((f) => f.endsWith('.md')));
 const VIETATI = new RegExp('[' + String.fromCharCode(0x2014, 0xB7) + ']');
-const PERMESSI = /^https?:\/\/(www\.w3\.org\/|localhost[:/]|([a-z]+\.)?nautargo\.com|esempio\.it)/;
+const PERMESSI = /^https?:\/\/(www\.w3\.org\/|localhost[:/]|([a-z]+\.)?nautargo\.com|nucleo\.nautargo\.workers\.dev|esempio\.it)/; /* nucleo.nautargo.workers.dev è il server comune (cartella server/) */
 sorgenti.forEach((f) => leggi(f).split('\n').forEach((riga, i) => {
   if (VIETATI.test(riga)) err.push(f + ':' + (i + 1) + ' carattere vietato (lineetta lunga o punto mediano)');
   if (!f.endsWith('.md')) (riga.match(/https?:\/\/[^\s'"`)<]+/g) || []).filter((u) => !PERMESSI.test(u)).forEach((u) => err.push(f + ':' + (i + 1) + ' indirizzo esterno: ' + u));

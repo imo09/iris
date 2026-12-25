@@ -1,5 +1,5 @@
 /* iris - service worker: cache dell'app per l'uso offline. Aggiornato a mano: l'elenco è verificato da prove/controlli.js */
-const VERSION = 'iris-0.5-20261203-1';
+const VERSION = 'iris-0.5-20261224-1';
 const ASSETS = [
   'css/iris.css',
   'fonts/Poppins-600.woff2',
@@ -34,7 +34,7 @@ const ASSETS = [
   'manifest.webmanifest',
   'nucleo/aiuto.js',
   'nucleo/config.js',
-  'nucleo/dati.js',
+  'nucleo/dati.js', 'nucleo/dati-nuvola.js',
   'nucleo/kv.js',
   'nucleo/shell.js',
   'nucleo/stile.css',

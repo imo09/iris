@@ -1,0 +1,29 @@
+{
+  // nucleo - server comune di iris e zeno su Cloudflare
+  "name": "nucleo",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "nucleo", "database_id": "350bacfc-ed05-4da9-9191-e972ffc051c3" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "DOC", "class_name": "Documento" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Documento"] }],
+  // freni per indirizzo IP: richieste di codice e tentativi di accesso
+  "ratelimits": [
+    { "name": "FRENO_CODICI", "namespace_id": "4101", "simple": { "limit": 5, "period": 60 } },
+    { "name": "FRENO_ACCESSO", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } }
+  ],
+  "vars": {
+    "MITTENTE": "noreply@nautargo.com",
+    "NOME_MITTENTE": "nautargo",
+    "GIURISDIZIONE": "eu"
+  },
+  "observability": { "enabled": true }
+  // Segreto da impostare a mano: BREVO_API_KEY (chiave API di Brevo per l'invio dei codici).
+  // Solo in locale, nel file .dev.vars: EMAIL_PROVA=1 (il codice torna nella risposta, l'email non parte)
+  // ORIGINI=http://localhost:8123,http://localhost:8124 (origini ammesse oltre a quelle di produzione)
+  // e GIURISDIZIONE=no (il vincolo di giurisdizione non esiste nel simulatore locale).
+}

@@ -48,13 +48,20 @@
 
 ## Da fare
 
-1. **Simo, configurazione email** (voce C10 del piano), da fare prima della fase 2: scegliere un servizio SMTP con sede in UE per `noreply@nautargo.com`; verificare il dominio `nautargo.com` (SPF, DKIM, DMARC con `p=none` all'inizio); in Supabase, Authentication, SMTP personalizzato con nome `nautargo`, modello "Magic Link" da `docs/email/`, scadenza del codice a 600 secondi e limiti di invio; prova di consegna a Gmail, Outlook e iCloud.
+1. **Simo, email e dominio**, prima di mettere in linea la versione con il server: in Brevo autenticare il dominio `nautargo.com` e creare una chiave API; su Aruba aggiungere i record DNS che Brevo indica (DKIM, codice Brevo, DMARC con `p=none` all'inizio); nel Worker `nucleo` impostare il segreto `BREVO_API_KEY`; prova di consegna a Gmail, Outlook e iCloud. I passi sono in `server/README.md`.
 2. **Pubblicazione**: verificare con il sito in https che compaia il toast "Nuova versione disponibile" al secondo caricamento; provare su un telefono vero tocco, disegno e selezione multipla.
-3. **zeno**: replicare le modifiche del nucleo qui sopra.
-4. **Fase 2**: adattatore Supabase (`signInWithOtp`, `verifyOtp`), awareness su un canale Realtime, timer con ora del server, file nello Storage con URL firmati, pulizia dei file orfani, "I miei template" come tabella.
+3. **Dati della modalità prova**: chi ha lavagne o board solo sul dispositivo le porta sul server con Backup (scarica prima dell'aggiornamento, ripristina dopo l'accesso).
+4. **Rimasti dalla fase 2**: timer con l'ora del server (lo scarto è già in `N.Nuvola.scarto`), pulizia dei file orfani, "I miei template" e anteprime della home sul server (oggi restano sul dispositivo), accesso unico tra iris e zeno (oggi si entra una volta per app).
+
+## Fase 2 - server su Cloudflare (fatta)
+
+1. **Scelta**: al posto di Supabase, un Worker con database D1 e un Durable Object per documento; il codice è in `server/`, la descrizione in `server/README.md`.
+2. **Nelle app**: `nucleo/dati-nuvola.js` (stesse funzioni di `nucleo/dati.js`), `ProviderNuvola` in `js/sync.js`, indirizzo del server in `nucleo/config.js`. In locale le app restano in modalità prova, salvo `localStorage['np:api']`.
+3. **zeno**: nucleo allineato alla 0.5 e identico a quello di iris; prove in `prove/fumo.js` e `prove/nuvola.js` del suo repository.
+4. **Prove**: `server/prove/server.mjs`, `prove/nuvola.js`.
 
 ## Punti aperti
 
 1. Fornitore SMTP e GDPR (punti 372 e 374 delle istruzioni 0.4).
 2. Per R4: come Meridian riconosce l'utente (punto 365 delle istruzioni 0.4).
-3. Voto del Lettore in fase 2: valutare una funzione del server.
+3. Voto del Lettore: sul server il Lettore non modifica la lavagna, quindi non vota; valutare una funzione del server.

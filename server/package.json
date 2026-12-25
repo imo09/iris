@@ -1,0 +1,12 @@
+{
+  "name": "nucleo-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "prova": "node prove/server.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}
