@@ -1,7 +1,8 @@
 // prove/nuvola.js - prove di iris con il server (cartella server/). Prima: `cd server && npx wrangler dev --port 8787` con .dev.vars
 // (EMAIL_PROVA=1, ORIGINI=http://localhost:8123, GIURISDIZIONE=no). Uso: node prove/nuvola.js (dalla radice del repository)
+// Con il server su un'altra porta: API=http://localhost:8789 node prove/nuvola.js (la pagina viene servita con quella porta nella regola di sicurezza)
 const fs = require('fs'), path = require('path'), { URL } = require('url'); const { chromium } = require('playwright');
-const SITO = 'http://localhost:8123', API = process.env.API || 'http://localhost:8787';
+const SITO = 'http://localhost:8123', API_PAGINA = 'http://localhost:8787', API = process.env.API || API_PAGINA;
 const TIPI = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', webmanifest: 'application/manifest+json', json: 'application/json' };
 const falliti = [], errori = []; let n = 0;
 const prova = async (nome, fn) => { n++; try { await fn(); console.log('  ok   ' + nome); } catch (e) { falliti.push(nome); console.log('  FAIL ' + nome + '\n       ' + String(e.message).split('\n')[0]); } };
@@ -22,6 +23,8 @@ const seme = Date.now().toString(36);
       if (u.origin !== SITO) return r.abort();
       let f = path.join(radice, decodeURIComponent(u.pathname)); if (u.pathname === '/') f = path.join(radice, 'index.html');
       if (!f.startsWith(radice) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return r.fulfill({ status: 404, body: '' });
+      /* la regola di sicurezza della pagina ammette il server locale sulla porta 8787: se la prova ne usa un'altra, la regola resta la stessa con quella porta */
+      if (API !== API_PAGINA && f === path.join(radice, 'index.html')) return r.fulfill({ status: 200, contentType: TIPI.html, body: fs.readFileSync(f, 'utf8').split(new URL(API_PAGINA).host).join(new URL(API).host) });
       r.fulfill({ status: 200, contentType: TIPI[f.split('.').pop()] || 'application/octet-stream', body: fs.readFileSync(f) });
     });
     return ctx;
@@ -37,7 +40,16 @@ const seme = Date.now().toString(36);
   };
   const nodi = (p) => p.locator('.react-flow__node').count();
   const postit = async (p, testo) => { await p.keyboard.press('Escape'); await p.getByRole('button', { name: 'Post-it' }).click(); await p.waitForSelector('textarea.tmod', { timeout: 4000 }); await p.keyboard.type(testo); await p.keyboard.press('Control+Enter'); await p.waitForTimeout(300); };
-  const ea = 'anna-' + seme + '@esempio.it', eb = 'bruno-' + seme + '@esempio.it';
+  const ea = 'anna-' + seme + '@esempio.it', eb = 'bruno-' + seme + '@esempio.it', ec = 'carla-' + seme + '@esempio.it';
+  /* cursori e viste: il punto della lavagna sotto un punto dello schermo, quello dove si vede il cursore di un altro, il suo scarto dal centro, il centro e lo zoom della vista */
+  const puntoSotto = (p, x, y) => p.evaluate((q) => { const l = document.querySelector('.lav .react-flow').getBoundingClientRect(), v = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform); return { x: (q.x - l.left - v.e) / v.a, y: (q.y - l.top - v.f) / v.a }; }, { x, y });
+  const puntoCursore = (p) => p.evaluate(() => { const m = new DOMMatrix(getComputedStyle(document.querySelector('.cursore')).transform), v = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform); return { x: (m.e - v.e) / v.a, y: (m.f - v.f) / v.a }; });
+  const scarto = (p) => p.evaluate(() => { const l = document.querySelector('.lav .react-flow').getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(document.querySelector('.cursore')).transform); return { dx: Math.round(m.e - l.width / 2), dy: Math.round(m.f - l.height / 2) }; });
+  const vistaDi = (p) => p.evaluate(() => { const m = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform), l = document.querySelector('.lav .react-flow').getBoundingClientRect(); return { cx: (l.width / 2 - m.e) / m.a, cy: (l.height / 2 - m.f) / m.a, zoom: m.a }; });
+  const alCentro = (p, msg) => attendi(async () => { const q = await scarto(p); return Math.abs(q.dx) <= 2 && Math.abs(q.dy) <= 2; }, msg);
+  const stessaVista = (p, q, msg) => attendi(async () => { const v = await vistaDi(p), w = await vistaDi(q); return Math.abs(v.cx - w.cx) < 3 && Math.abs(v.cy - w.cy) < 3 && Math.abs(v.zoom - w.zoom) < 0.01; }, msg);
+  const sposta = async (p, dx, dy) => { await p.mouse.move(400, 300); await p.mouse.down({ button: 'right' }); await p.mouse.move(400 + dx, 300 + dy, { steps: 4 }); await p.mouse.up({ button: 'right' }); await p.waitForTimeout(150); };
+  const avatarAltro = (p) => p.locator('.pres-lav .pav-l:not(.io)').first();
   const ca = await contesto('a'), cb = await contesto('b'); const a = await pagina(ca), bb = await pagina(cb); let docId = null;
 
   console.log('Accesso');
@@ -53,6 +65,27 @@ const seme = Date.now().toString(36);
   await prova('la sessione resta dopo il ricaricamento', async () => { await a.reload(); await a.waitForSelector('.guscio'); uguali(await a.evaluate(() => N.Shell.utente.nome), 'Anna', 'nome'); });
   await prova('link dell\'email non valido: messaggio a schermo', async () => { const c = await contesto('x'), p = await pagina(c); await p.goto(SITO + '/#/accesso/non-valido'); await p.getByRole('button', { name: 'Entra', exact: true }).click(); /* con il server il link chiede conferma */ await attendi(async () => /Il link non è più valido/.test(await p.locator('.aerr').innerText().catch(() => '')), 'messaggio'); await c.close(); });
   await prova('secondo utente', async () => { await entra(bb, eb, 'Bruno'); uguali(await bb.locator('.dcard').count(), 0, 'home vuota'); });
+
+  console.log('Benvenuto ed esempio completo con il server');
+  await prova('pagina iniziale vuota: benvenuto con le partenze grandi al posto della striscia, nessuna lavagna nata da sola', async () => {
+    await bb.waitForSelector('.bv'); uguali(await bb.locator('.bv-p').count(), 4, 'partenze grandi'); uguali(await bb.locator('.tp-home').count(), 0, 'striscia dei template insieme al benvenuto');
+    vero(await bb.getByRole('button', { name: 'Apri un esempio completo' }).isVisible(), 'pulsante dell\'esempio'); uguali((await bb.evaluate(() => N.D.documenti.elenca('iris'))).length, 0, 'documenti sul server');
+  });
+  await prova('"Apri un esempio completo": la vetrina nasce su richiesta, con chi la chiede come unico autore, e resta sul server', async () => {
+    const leggi = (p) => p.evaluate(async () => { const io = N.Shell.utente.id, d = N.Shell.doc, x = await N.Shell.cfg.esportaContenuto(d), c = x.contenuto;
+      return { io, oggetti: c.oggetti.length, postit: c.oggetti.filter((o) => o.tipo === 'postit').length, altrui: c.oggetti.filter((o) => (o.tipo === 'postit' ? o.autore !== io : o.autore != null)).length, voti: Object.keys(c.voti).sort(), risposte: Object.keys(c.risposte), file: Object.keys(x.file).length, commenti: x.commenti.map((k) => k.autore), membri: (await N.D.condivisione.membri(d.id)).map((m) => m.utente) }; });
+    const c = await contesto('c'), p = await pagina(c); await entra(p, ec, 'Carla'); await p.waitForSelector('.bv'); uguali((await p.evaluate(() => N.D.documenti.elenca('iris'))).length, 0, 'prima della richiesta non esiste');
+    await p.getByRole('button', { name: 'Apri un esempio completo' }).dblclick(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); await p.waitForTimeout(800);
+    uguali((await p.evaluate(() => N.D.documenti.elenca('iris'))).map((d) => d.titolo + '/' + d.ruolo).join(), 'Vetrina di iris/proprietario', 'una sola lavagna, anche con due clic');
+    const r = await leggi(p); vero(r.oggetti > 80 && r.postit > 20, 'vetrina incompleta: ' + r.oggetti + ' oggetti, ' + r.postit + ' post-it'); uguali(r.altrui, 0, 'oggetti con un altro autore');
+    vero(r.voti.length >= 4 && r.voti.every((k) => k.endsWith('|' + r.io)), 'voti di altri: ' + r.voti.join()); vero(r.risposte.length === 1 && r.risposte[0].endsWith('|' + r.io), 'risposte di altri: ' + r.risposte.join());
+    uguali(r.commenti.join(), r.io, 'autore del commento'); uguali(r.membri.join(), r.io, 'membri'); uguali(r.file, 2, 'file allegati');
+    /* dispositivo nuovo, senza copia locale: tutto arriva dal server, immagine compresa */
+    const c2 = await contesto('c2'), p2 = await pagina(c2); await entra(p2, ec); await p2.waitForSelector('.dcard'); uguali(await p2.locator('.bv').count(), 0, 'benvenuto con una lavagna in elenco'); uguali(await p2.locator('.dcard').count(), 1, 'lavagne in elenco');
+    await p2.locator('.dcard', { hasText: 'Vetrina di iris' }).click(); await p2.waitForSelector('.react-flow__node', { timeout: 15000 }); await attendi(async () => p2.evaluate(() => { const i = document.querySelector('.react-flow__node-immagine img'); return !!i && i.complete && i.naturalWidth > 0; }), 'immagine della vetrina dal server', 9000);
+    const r2 = await leggi(p2); uguali(r2.oggetti, r.oggetti, 'oggetti sul server'); uguali(r2.voti.join(), r.voti.join(), 'voti sul server'); uguali(r2.altrui, 0, 'autori sul server'); uguali(r2.file, 2, 'file sul server'); uguali(r2.commenti.join(), r.io, 'commento sul server');
+    await c.close(); await c2.close();
+  });
 
   console.log('Lavagna e tempo reale');
   await prova('nuova lavagna, un post-it', async () => {
@@ -70,6 +103,41 @@ const seme = Date.now().toString(36);
     await postit(a, 'Di nuovo Anna'); await attendi(async () => (await bb.locator('.postit', { hasText: 'Di nuovo Anna' }).count()) === 1, 'post-it di Anna da Bruno');
   });
   await prova('presenza: ciascuno vede l\'altro', async () => { await attendi(async () => (await a.locator('#pres .pav, .presenti .pav, .pav').count()) >= 1 && (await bb.locator('.pav').count()) >= 1, 'presenza', 9000); const st = await a.evaluate(() => N.Pres.persone().map((x) => x.nome)); vero(st.includes('Bruno'), 'Bruno presente: ' + st.join()); });
+  console.log('Cursori, "Segui" e "Vai da" attraverso il server');
+  await prova('cursori: ciascuno vede il cursore dell\'altro con il nome, nel punto giusto della lavagna', async () => {
+    await a.keyboard.press('Escape'); await bb.keyboard.press('Escape'); await bb.mouse.move(640, 430); await bb.waitForTimeout(90); await bb.mouse.move(700, 520);
+    await attendi(async () => (await a.locator('.cursore').count()) === 1, 'cursore di Bruno da Anna'); uguali(await a.locator('.cursore span').innerText(), 'Bruno', 'nome sull\'etichetta');
+    const vero1 = await puntoSotto(bb, 700, 520); await attendi(async () => { const q = await puntoCursore(a); return Math.abs(q.x - vero1.x) < 2 && Math.abs(q.y - vero1.y) < 2; }, 'il cursore di Bruno non è dove Bruno punta');
+    await a.mouse.move(520, 380); await a.waitForTimeout(90); await a.mouse.move(560, 300); await attendi(async () => (await bb.locator('.cursore').count()) === 1, 'cursore di Anna da Bruno'); uguali(await bb.locator('.cursore span').innerText(), 'Anna', 'nome sull\'etichetta');
+    const vero2 = await puntoSotto(a, 560, 300); await attendi(async () => { const q = await puntoCursore(bb); return Math.abs(q.x - vero2.x) < 2 && Math.abs(q.y - vero2.y) < 2; }, 'il cursore di Anna non è dove Anna punta');
+  });
+  await prova('"Vai da" dal menu dell\'avatar: la vista di Anna si centra sul cursore di Bruno, senza cambiare zoom, e il cursore lampeggia', async () => {
+    await sposta(a, 150, 90); const prima = await scarto(a), z = (await vistaDi(a)).zoom; vero(Math.abs(prima.dx) > 40 || Math.abs(prima.dy) > 40, 'cursore già al centro: ' + JSON.stringify(prima));
+    const vb = await vistaDi(bb); await avatarAltro(a).click(); await a.locator('.pop').getByText('Vai da Bruno', { exact: true }).click(); await a.waitForSelector('.cursore.lampo .lampo-c'); await alCentro(a, 'cursore di Bruno al centro dopo "Vai da"');
+    vero(Math.abs((await vistaDi(a)).zoom - z) < 0.001, 'lo zoom è cambiato'); uguali(await a.locator('.segui-pill').count(), 0, '"Vai da" non è "Segui"'); await attendi(async () => (await a.locator('.lampo-c').count()) === 0, 'il lampo finisce', 4000);
+    const vb2 = await vistaDi(bb); vero(vb.cx === vb2.cx && vb.cy === vb2.cy && vb.zoom === vb2.zoom, 'la vista di Bruno si è mossa');
+  });
+  await prova('"Vai da" con un clic sull\'etichetta del cursore e con un doppio clic sull\'avatar', async () => {
+    await sposta(a, -130, 70); await a.locator('.cursore span').click(); await a.waitForSelector('.cursore.lampo'); await alCentro(a, 'cursore al centro dopo il clic sull\'etichetta'); await a.waitForTimeout(1700);
+    await sposta(a, 110, -80); await avatarAltro(a).dblclick(); await a.waitForSelector('.cursore.lampo'); await alCentro(a, 'cursore al centro dopo il doppio clic'); uguali(await a.locator('.pop').count(), 0, 'menu rimasto aperto');
+    /* il cursore si muove e "Vai da" lo ritrova nel punto nuovo */
+    await bb.mouse.move(300, 640); await bb.waitForTimeout(90); await bb.mouse.move(260, 700); const dove = await puntoSotto(bb, 260, 700); await attendi(async () => { const q = await puntoCursore(a); return Math.abs(q.x - dove.x) < 2 && Math.abs(q.y - dove.y) < 2; }, 'cursore di Bruno nel punto nuovo');
+    await avatarAltro(a).dblclick(); await alCentro(a, 'cursore al centro nel punto nuovo'); const v = await vistaDi(a); vero(Math.abs(v.cx - dove.x) < 3 && Math.abs(v.cy - dove.y) < 3, 'centro della vista di Anna: ' + JSON.stringify(v) + ', cursore di Bruno: ' + JSON.stringify(dove));
+  });
+  await prova('"Segui": la vista di Anna tiene dietro a quella di Bruno, spostamenti e zoom, finché Anna non tocca la lavagna', async () => {
+    await avatarAltro(a).click(); await a.locator('.pop').getByText('Segui Bruno', { exact: true }).click(); await a.waitForSelector('.segui-pill'); vero(/Stai seguendo Bruno/.test(await a.locator('.segui-pill').innerText()), 'pillola'); await stessaVista(a, bb, 'vista di Anna su quella di Bruno');
+    await sposta(bb, -160, 100); await stessaVista(a, bb, 'Anna segue lo spostamento'); await bb.getByRole('button', { name: 'Ingrandisci lo zoom' }).click(); await bb.waitForTimeout(500); await stessaVista(a, bb, 'Anna segue lo zoom');
+    await a.locator('.react-flow__pane').click({ position: { x: 700, y: 760 } }); await attendi(async () => (await a.locator('.segui-pill').count()) === 0, 'smette di seguire al primo tocco'); const va = await vistaDi(a);
+    await sposta(bb, 120, -60); await bb.waitForTimeout(500); const va2 = await vistaDi(a); vero(Math.abs(va.cx - va2.cx) < 1 && Math.abs(va.cy - va2.cy) < 1, 'la vista di Anna segue ancora Bruno');
+  });
+  await prova('"Porta tutti qui": Bruno viene portato nella vista di Anna, finché Anna non smette di farsi seguire', async () => {
+    await sposta(a, 90, 140); await a.locator('.pres-lav .pav-l.io').click(); await a.locator('.pop').getByText('Porta tutti qui', { exact: true }).click();
+    await bb.waitForSelector('.segui-pill'); vero(/Stai seguendo Anna/.test(await bb.locator('.segui-pill').innerText()), 'pillola da Bruno'); await attendi(async () => /Anna ti ha portato nella sua vista/.test(await bb.locator('#toasts').innerText().catch(() => '')), 'avviso a Bruno'); await stessaVista(bb, a, 'vista di Bruno su quella di Anna');
+    await a.locator('.pres-lav .pav-l.io').click(); await a.locator('.pop').getByText('Smetti di farti seguire', { exact: true }).click(); await attendi(async () => (await bb.locator('.segui-pill').count()) === 0, 'Bruno non segue più');
+    for (const p of [a, bb]) { await p.keyboard.press('Escape'); await p.keyboard.press('Shift+1'); } await a.waitForTimeout(500);
+  });
+
+  console.log('Persistenza, commenti, file e versioni');
   await prova('il contenuto resta sul server: dispositivo nuovo, stessa lavagna', async () => {
     const c = await contesto('a2'), p = await pagina(c); await entra(p, ea); await p.locator('.dcard', { hasText: 'Prova nuvola' }).first().click(); await p.waitForSelector('.react-flow__node', { timeout: 15000 });
     await attendi(async () => (await p.locator('.postit').count()) === (await a.locator('.postit').count()), 'stessi post-it'); await c.close();
