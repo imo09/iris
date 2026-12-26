@@ -2,9 +2,28 @@
 
 Lavagna collaborativa di nautargo, PWA statica pubblicata con GitHub Pages su `iris.nautargo.com`. Nessun passaggio di build: i file del repository sono quelli serviti.
 
-- `iris-piano-0.5.md`: piano consolidato della versione 0.5.
-- `iris-zeno-handoff-0.5.md`: stato, misure, modifiche al nucleo e cose da fare.
-- Prove: `node prove/fumo.js`, `node prove/controlli.js`, `node prove/carico.js 1000` (dalla radice, serve Playwright).
-- `server/`: server comune di iris e zeno su Cloudflare (accesso con codice via email, documenti, tempo reale); vedi `server/README.md`.
-- Prove con il server: `node prove/nuvola.js` (serve il server locale avviato).
-- Prove della dotazione comune (linee guida fabbrica): `node prove/contrasti.js` (contrasti dei due temi) e `node prove/guscio.js` (avvio, versione, ingranaggio, larghezze, salvataggio, versione nuova). La versione si scrive solo in `versione.js`.
+- `iris-piano-0.5.md`: piano consolidato della versione 0.5. `iris-zeno-handoff-0.5.md`: stato, misure, modifiche al nucleo e cose da fare fino alla 0.5. `iris-zeno-piano-0.7.md`: piano della 0.7 e delle versioni seguenti.
+- `nucleo/`: guscio comune a zeno, identico nei due repository (accesso, impostazioni, condivisione, aiuto, stile, strato dati): si modifica qui e si copia in zeno.
+- `server/`: server comune di iris e zeno su Cloudflare (accesso con password o con codice via email, documenti, ruoli, inviti, lettura con il link, tempo reale); vedi `server/README.md`.
+- `versione.js`: l'unico punto in cui si scrivono nome, versione e `build`. `sw.js`: elenco dei file tenuti per l'uso senza rete, informativa compresa.
+- `privacy.html`: informativa sulla privacy, uguale nelle due app.
+
+## Novità della 0.7
+
+1. **Accesso**: password accanto al codice via email, "Resta collegato", dispositivi collegati nel Profilo, passaggio tra iris e zeno dal selettore nella barra.
+2. **Ruoli**: Admin, Editor e Lettore; uno degli Admin è il titolare, che può cedere la lavagna. "Condividi" invita per email e mostra inviti in attesa, link e attività di gestione.
+3. **Lettura con il link**: chi apre il link di un invito o un link di lettura vede la lavagna senza conto, con nomi e immagini dei collaboratori e mai le email; scarica gli allegati; non commenta, non vota, non esporta, non vede le versioni, e sul suo dispositivo non resta nulla. Un Admin la spegne da "Condividi".
+4. **Gestione piattaforma**, per il master indicato nella configurazione del server: documenti con i soli dati di gestione, persone e ruoli, "Registro del master".
+5. **Lavagna**: benvenuto a pagina iniziale vuota ed esempio completo su richiesta; ritocchi a cursori, "Segui", "Vai da" e "Porta tutti qui".
+6. **Commenti**: il testo lo cambia solo l'autore; "Risolvi" e "Riapri" sono dell'autore, degli Editor e degli Admin; elimina l'autore o un Admin.
+
+## Prove
+
+Dalla radice, con Playwright installato. Le prove del browser servono i file da sole (`prove/aiuto.js`), senza un server web.
+
+- `node prove/fumo.js`: la lavagna in modalità prova, con la matrice dei comandi per Admin, Editor, Lettore e ospite.
+- `node prove/controlli.js`: controlli sui file (elenco di `sw.js`, versione scritta solo in `versione.js`, testi, guida, peso).
+- `node prove/carico.js 1000`: una lavagna con 1000 oggetti.
+- `node prove/guscio.js` e `node prove/contrasti.js`: dotazione comune (avvio, accesso, profilo, condivisione, ruoli, lettura con il link, gestione della piattaforma, larghezze, salvataggio, versione nuova; contrasti dei due temi). Sono le stesse di zeno.
+- `node prove/nuvola.js`: con il server locale acceso (`cd server && npx wrangler dev`, vedi `server/README.md`); con un'altra porta `API=http://localhost:8788 node prove/nuvola.js`. Per le prove del passaggio tra le app serve una copia di zeno: `ZENO_DIR=<cartella di zeno>` (se manca vale `../zeno`).
+- Prove del server: `cd server && npm run prova`.

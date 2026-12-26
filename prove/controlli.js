@@ -6,7 +6,7 @@ const elenca = (d) => fs.existsSync(path.join(R, d)) ? fs.readdirSync(path.join(
 const num = (v) => v.toFixed(2).replace('.', ',');
 /* 1) service worker: tutto ciò che serve all'app è in ASSETS e tutto ciò che è in ASSETS esiste */
 const sw = leggi('sw.js'), assets = (sw.match(/const ASSETS = \[([\s\S]*?)\];/) || ['', ''])[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-const serviti = ['index.html', 'manifest.webmanifest', 'versione.js'].concat(...['css', 'fonts', 'img', 'js', 'nucleo', 'vendor'].map(elenca));
+const serviti = ['index.html', 'manifest.webmanifest', 'privacy.html', 'versione.js'].concat(...['css', 'fonts', 'img', 'js', 'nucleo', 'vendor'].map(elenca));
 serviti.filter((f) => !assets.includes(f)).forEach((f) => err.push('manca in ASSETS di sw.js: ' + f));
 assets.filter((f) => !fs.existsSync(path.join(R, f))).forEach((f) => err.push('in ASSETS ma non esiste: ' + f));
 const html = leggi('index.html'), inPagina = Array.from(html.matchAll(/(?:src|href)="([^"#]+)"/g)).map((m) => m[1]).filter((u) => !/^(https?:|data:)/.test(u));
