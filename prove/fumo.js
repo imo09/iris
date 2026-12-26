@@ -11,6 +11,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   const apri = async (p, titolo) => { await p.locator('.dcard', { hasText: titolo }).first().click(); await p.waitForSelector('.react-flow__node', { timeout: 15000 }); await p.waitForTimeout(500); };
   const nodi = (p) => p.locator('.react-flow__node').count();
   const dati = (p) => p.evaluate(() => 1);
+  const avvisi = async (p) => (await p.locator('#toasts').innerText().catch(() => '')).replace(/\n/g, ' ');
   const ctx = await nuovoCtx(); /* utente Simo, scheda principale */
   const s = await entra(ctx, 'Proprietario');
 
@@ -34,6 +35,51 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     const c2 = await nuovoCtx(), p = await entra(c2, 'Lettore', 'Nomi per la nuova app');
     vero((await p.locator('.chip.ruolo').innerText()).includes('Lettore'), 'chip'); uguali(await p.locator('.strumenti').count(), 0, 'strumenti'); vero(await p.getByRole('button', { name: /Commenti/ }).count() > 0, 'commenti');
     await p.mouse.dblclick(900, 700); await p.waitForTimeout(200); uguali(await nodi(p), 31, 'il Lettore non crea oggetti'); await c2.close();
+  });
+
+  console.log('Benvenuto ed esempio completo');
+  /* un conto nuovo (modalità prova, accesso con il codice): parte senza lavagne, quindi con la pagina iniziale vuota */
+  const contoNuovo = async (email, opz) => { const c2 = await nuovoCtx(opz), p = await A.pagina(c2, errori); await p.goto(A.URL); await p.waitForSelector('.acard'); await p.fill('[name=email]', email); await p.getByRole('button', { name: 'Ricevi il codice' }).click(); await p.waitForSelector('[name=c]'); await p.getByRole('button', { name: 'Inserisci il codice' }).click(); await p.waitForSelector('.modale input', { timeout: 8000 }); await p.fill('.modale input', 'Nora'); await p.getByRole('button', { name: 'Salva' }).click(); await p.waitForSelector('.home'); return p; };
+  const aCasa = async (p) => { await p.evaluate(() => { location.hash = '#/'; }); await p.waitForSelector('.home'); };
+  const mie = (p) => p.evaluate(() => N.D.documenti.elenca('iris').then((l) => l.map((d) => d.titolo + (d.eliminato ? ' (cestino)' : ''))));
+  await prova('benvenuto: a pagina iniziale vuota le partenze grandi prendono il posto della striscia; con una lavagna torna la striscia', async () => {
+    uguali(await s.locator('.bv').count(), 0, 'benvenuto mostrato a chi ha già lavagne');
+    const p = await contoNuovo('nora@esempio.it'); await p.waitForSelector('.bv');
+    uguali(await p.locator('.bv-p').count(), 4, 'partenze grandi'); uguali(await p.locator('.tp-home').count(), 0, 'striscia dei template insieme al benvenuto'); uguali(await p.locator('.dcard').count(), 0, 'lavagne in elenco');
+    vero(await p.getByRole('button', { name: 'Apri un esempio completo' }).isVisible() && await p.locator('.bv').getByRole('button', { name: 'Tutti i template' }).isVisible(), 'pulsanti del benvenuto'); uguali((await mie(p)).join(), '', 'nessuna lavagna nasce da sola');
+    await p.locator('.bv-p', { hasText: 'Lavagna vuota' }).click(); await p.waitForSelector('.lav .suggerimento', { timeout: 15000 }); uguali(await nodi(p), 0, 'la lavagna vuota è vuota'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Senza titolo', 'titolo');
+    await aCasa(p); await p.waitForSelector('.dcard'); uguali(await p.locator('.bv').count(), 0, 'benvenuto ancora presente con una lavagna'); uguali(await p.locator('.tp-picc').count(), 6, 'striscia dei template');
+    /* lavagna nel cestino: la pagina iniziale è di nuovo vuota e il benvenuto torna */
+    await p.locator('.dcard [data-m]').click(); await p.locator('.pop button', { hasText: 'Sposta nel cestino' }).click(); await p.waitForSelector('.bv'); uguali(await p.locator('.cest').count(), 1, 'cestino');
+    await p.locator('.bv-p', { hasText: 'Brainstorming' }).click(); await p.waitForSelector('.react-flow__node', { timeout: 15000 }); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Brainstorming', 'titolo dal template'); vero(await nodi(p) > 5, 'contenuto del template');
+    await aCasa(p); await p.waitForSelector('.dcard'); await p.locator('.dcard [data-m]').click(); await p.locator('.pop button', { hasText: 'Sposta nel cestino' }).click(); await p.waitForSelector('.bv');
+    await p.locator('.bv').getByRole('button', { name: 'Tutti i template' }).click(); await p.waitForSelector('.modale.grande .tp-sch'); await p.keyboard.press('Escape'); await p.context().close();
+  });
+  await prova('esempio completo: nasce solo su richiesta, una volta sola, e chi lo chiede è l\'unico autore', async () => {
+    const p = await contoNuovo('olga@esempio.it'); await p.waitForSelector('.bv'); uguali((await mie(p)).join(), '', 'prima della richiesta non esiste');
+    await p.getByRole('button', { name: 'Apri un esempio completo' }).dblclick(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); await p.waitForTimeout(600);
+    uguali((await mie(p)).join(), 'Vetrina di iris', 'una sola lavagna, anche con due clic'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Vetrina di iris', 'titolo'); vero((await p.locator('.chip.ruolo').innerText()).includes('Proprietario'), 'è di chi l\'ha chiesta');
+    const r = await p.evaluate(async () => { const io = N.Shell.utente.id, d = N.Shell.doc, x = await N.Shell.cfg.esportaContenuto(d), c = x.contenuto, pi = c.oggetti.filter((o) => o.tipo === 'postit');
+      return { io, oggetti: c.oggetti.length, postit: pi.length, altrui: c.oggetti.filter((o) => (o.tipo === 'postit' ? o.autore !== io : o.autore != null)).length, voti: Object.keys(c.voti), risposte: Object.keys(c.risposte), file: Object.keys(x.file).length, commenti: x.commenti.map((k) => k.autore), membri: (await N.D.condivisione.membri(d.id)).map((m) => m.utente) }; });
+    vero(r.oggetti > 80 && r.postit > 20, 'vetrina incompleta: ' + r.oggetti + ' oggetti, ' + r.postit + ' post-it'); uguali(r.altrui, 0, 'oggetti con un altro autore');
+    vero(r.voti.length >= 4 && r.voti.every((k) => k.endsWith('|' + r.io)), 'voti di altri: ' + r.voti.join()); vero(r.risposte.length === 1 && r.risposte[0].endsWith('|' + r.io), 'risposte di altri: ' + r.risposte.join());
+    uguali(r.commenti.join(), r.io, 'autore del commento'); uguali(r.membri.join(), r.io, 'membri'); uguali(r.file, 2, 'file allegati');
+    uguali(await p.locator('.react-flow__node-immagine img').count(), 1, 'immagine della vetrina'); await p.getByRole('button', { name: 'Vista' }).click(); await p.getByText('Mostra gli autori dei post-it').click(); await attendi(async () => (await p.locator('.postit .autore').count()) > 0, 'autori a schermo');
+    const mioNome = await p.evaluate(() => String(N.Shell.nome(N.Shell.utente.id)).split(' ')[0]); uguali((await p.locator('.postit .autore').allInnerTexts()).filter((t) => t !== mioNome).join(), '', 'nomi di altri sui post-it');
+    await aCasa(p); await p.waitForSelector('.dcard'); uguali(await p.locator('.dcard').count(), 1, 'lavagne in elenco'); uguali(await p.locator('.bv').count(), 0, 'benvenuto dopo l\'esempio'); await attendi(async () => (await p.locator('.dcard .dico.conanteprima').count()) === 1, 'anteprima in elenco'); await p.context().close();
+  });
+  await prova('esempio completo che non riesce: l\'errore si vede e nessuna lavagna a metà resta in elenco o nel cestino', async () => {
+    const p = await contoNuovo('piera@esempio.it'); await p.waitForSelector('.bv');
+    await p.evaluate(() => { N.D.file.__carica = N.D.file.carica; N.D.file.carica = async () => { throw Object.assign(new Error('Spazio esaurito (prova)'), { codice: 'spazio' }); }; });
+    await p.getByRole('button', { name: 'Apri un esempio completo' }).click(); await p.waitForSelector('#toasts .toast.bad'); vero(/Spazio esaurito/.test(await avvisi(p)), 'avviso di errore'); uguali((await mie(p)).join(), '', 'lavagna a metà rimasta');
+    vero(await p.locator('.bv').isVisible() && await p.getByRole('button', { name: 'Apri un esempio completo' }).isEnabled(), 'il benvenuto resta, con il pulsante di nuovo attivo');
+    await p.evaluate(() => { N.D.file.carica = N.D.file.__carica; }); await p.getByRole('button', { name: 'Apri un esempio completo' }).click(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); uguali((await mie(p)).join(), 'Vetrina di iris', 'al secondo tentativo nasce'); await p.context().close();
+  });
+  await prova('benvenuto su telefono a 360 e tema scuro: tutto dentro lo schermo, l\'esempio si apre', async () => {
+    const p = await contoNuovo('rita@esempio.it', { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, colorScheme: 'dark' }); await p.waitForSelector('.bv'); uguali(await p.evaluate(() => document.documentElement.dataset.tema), 'scuro', 'tema');
+    vero(await p.evaluate(() => document.documentElement.scrollWidth) <= 360, 'la pagina scorre di lato'); for (const q of await p.locator('.bv, .bv-p, .bv .btn, .bv-es').all()) { const r = await q.boundingBox(); vero(r && r.x >= 0 && r.x + r.width <= 360.5 && r.width > 100, 'fuori dallo schermo: ' + JSON.stringify(r)); }
+    for (const q of await p.locator('.bv .btn').all()) vero((await q.boundingBox()).height >= 38, 'pulsante basso per il dito');
+    await p.getByRole('button', { name: 'Apri un esempio completo' }).tap(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); uguali(await p.locator('.strumenti').count(), 1, 'barra strumenti'); await p.context().close();
   });
 
   console.log('Lavagna: oggetti, selezione, annulla');
@@ -193,7 +239,6 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
 
 
   /* ---------- 0.5, revisione: correzioni, funzioni nuove, sicurezza ---------- */
-  const avvisi = async (p) => (await p.locator('#toasts').innerText().catch(() => '')).replace(/\n/g, ' ');
   const archi = (p) => p.locator('.react-flow__edge').count();
   const selezionati = (p) => p.locator('.react-flow__node.selected').count();
   const cr = await nuovoCtx(); await cr.grantPermissions(['clipboard-read', 'clipboard-write']);

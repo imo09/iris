@@ -5,8 +5,8 @@
   I.GUIDA = [
     { id: 'lavagne', titolo: 'Lavagne e template', breve: 'Una lavagna è uno spazio infinito; puoi partire da zero o da uno dei 39 template.',
       serve: 'Pensare insieme: idee, retrospettive, schemi, mappe, roadmap.',
-      come: 'Con "Nuova lavagna" scegli una categoria, un template e la sua variante. Dentro una lavagna il pulsante Template inserisce un modello nel punto che stai guardando: appena inserito è tutto selezionato e si sposta insieme.',
-      opzioni: 'Categorie: idee, riunioni, retrospettive, strategia, ricerca, agile, diagrammi. "I miei template" raccoglie le selezioni che hai salvato.',
+      come: 'Con "Nuova lavagna" scegli una categoria, un template e la sua variante. Dentro una lavagna il pulsante Template inserisce un modello nel punto che stai guardando: appena inserito è tutto selezionato e si sposta insieme. Finché non hai lavagne, la pagina iniziale ti accoglie con le partenze più usate: lavagna vuota, tre template e "Tutti i template".',
+      opzioni: 'Categorie: idee, riunioni, retrospettive, strategia, ricerca, agile, diagrammi. "I miei template" raccoglie le selezioni che hai salvato. "Apri un esempio completo", nel riquadro di benvenuto, crea la lavagna "Vetrina di iris": ogni funzione in un esempio da provare. Nasce solo quando la chiedi ed è tua: post-it, voti e commento portano il tuo nome, e la puoi modificare o eliminare.',
       attenzione: 'Un tuo template eliminato per errore si recupera con Annulla, nell\'avviso che compare subito dopo. Le anteprime delle lavagne nella pagina iniziale si aggiornano quando chiudi la lavagna e restano su questo dispositivo.' },
     { id: 'strumenti', titolo: 'Strumenti', breve: 'Seleziona, Mano, Template, Post-it, Testo, Forme, Linee, Penna, Cornice, Allega e Altro.',
       serve: 'Aggiungere oggetti alla lavagna e muoversi.',

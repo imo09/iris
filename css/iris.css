@@ -203,6 +203,14 @@
 .tp-mio .btn { align-self: flex-start; }
 .tp-home { display: flex; flex-direction: column; gap: 6px; } .tp-home-t { display: flex; justify-content: space-between; align-items: center; } .tp-home-t .sez { margin: 0; }
 .tp-home-l { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; } .tp-picc { flex: 0 0 200px; } .tp-picc .tp-pv { aspect-ratio: 200 / 120; }
+/* benvenuto a home vuota: partenze grandi ed esempio completo su richiesta */
+.bv { display: flex; flex-direction: column; gap: 16px; background: var(--sup); border: 1px solid var(--line); border-radius: 16px; padding: 22px; max-width: 100%; }
+.bv-testa h2 { font-size: 22px; margin: 0 0 4px; } .bv-testa p { margin: 0; }
+.bv-l { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.bv-p { border-color: var(--line2); padding: 8px; gap: 2px; } .bv-p b { font-size: 15px; margin-top: 6px; }
+.bv-piu { display: flex; align-items: center; justify-content: center; color: var(--acct); border: 1.5px dashed var(--bordo); } .bv-piu .ico { width: 36px; height: 36px; }
+.bv-piede { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; } .bv-piede > .btn { align-self: center; }
+.bv-es { flex: 1 1 380px; display: flex; gap: 10px 14px; align-items: center; background: var(--accb); border-radius: 12px; padding: 10px 12px 10px 16px; } .bv-es p { margin: 0; flex: 1; font-size: 14px; }
 .dico.conanteprima { width: 64px; height: 40px; border-radius: 6px; border: 1px solid var(--line2); background: var(--sup2); overflow: hidden; padding: 0; } .dico.conanteprima svg, .dico.conanteprima img { width: 100%; height: 100%; display: block; }
 
 @media (max-width: 720px) {
@@ -218,6 +226,7 @@
   .modale.grande { height: 94vh; } .tp-wrap { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .tp-cat { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line2); padding: 8px; } .tp-cat button { white-space: nowrap; flex: 0 0 auto; } .tp-cat .ey { display: none; }
   .tp-griglia { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tp-testa { grid-template-columns: 1fr; }
+  .bv { padding: 16px 12px; } .bv-l { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .bv-piede > .btn { align-self: stretch; flex: 1 1 100%; } .bv-es { flex-direction: column; align-items: stretch; padding: 12px; }
 }
 
 /* home: la fascia dei template non allarga la pagina */
