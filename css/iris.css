@@ -158,6 +158,7 @@
 [data-tema=scuro] .bvoto .btn { color: #0E1D2A; border-color: rgba(14, 29, 42, .6); } [data-tema=scuro] .bvoto .btn.pri { background: #0E1D2A; border-color: #0E1D2A; color: #EEF2F1; }
 .bvoto .btn:hover { filter: brightness(1.1); background: rgba(127, 140, 150, .18); } .bvoto .btn.pri:hover { background: #E8A867; } [data-tema=scuro] .bvoto .btn.pri:hover { background: #0E1D2A; }
 .segui-pill { position: absolute; left: 0; right: 0; margin: 0 auto; width: fit-content; max-width: calc(100% - 16px); top: 12px; z-index: 9; background: var(--sup); border: 2px solid var(--acc); border-radius: 999px; padding: 4px 6px 4px 14px; display: flex; gap: 8px; align-items: center; box-shadow: var(--ombra); font-size: 14px; }
+.segui-pill .sp-tx { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .segui-pill .btn { flex: 0 0 auto; } /* sempre su una riga: un nome lungo si accorcia */
 .lav.seguendo::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--col-seguito, var(--acc)); pointer-events: none; z-index: 8; }
 .drop-msg { position: absolute; inset: 8px; border: 2px dashed var(--acc); border-radius: 14px; display: flex; align-items: center; justify-content: center; color: var(--acct); font-weight: 600; background: rgba(201, 154, 78, .08); z-index: 9; pointer-events: none; }
 .barra-zoom { display: flex; align-items: center; gap: 2px; background: var(--sup); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--ombra); padding: 3px; } .barra-zoom .pct { min-width: 54px; }
@@ -232,6 +233,9 @@
   .pann { width: 100%; top: auto; height: 62%; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; }
   .bvoto { bottom: 76px; font-size: 13px; border-radius: 16px; padding: 8px 10px; } .bpres { bottom: 76px; }
   .stato-osp:not(.centro) { left: 10px; right: 10px; top: 58px; bottom: auto; max-width: none; } /* in alto, sotto le azioni: in basso ci sono lo zoom e la banda della votazione */
+  /* la pillola "Stai seguendo" o "sta presentando" scende sotto le azioni (due righe per chi collabora, una per chi legge con un link),
+     e l'avviso del collegamento sotto la pillola: nessuno copre l'altro */
+  .segui-pill { top: 88px; } .lav.osp .segui-pill { top: 52px; } .segui-pill ~ .stato-osp:not(.centro) { top: 102px; }
   /* le tendine di Timer e Reazioni si allineano alla barra delle azioni, così non escono dallo schermo */
   .azlav .tend { position: static; } .azlav .tpanel { top: calc(100% + 6px); right: 0; left: auto; max-width: 100%; }
   .tp-cat { margin-right: 46px; } /* spazio per la X di chiusura */

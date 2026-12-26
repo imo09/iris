@@ -40,7 +40,7 @@
      Il server conserva gli aggiornamenti senza interpretarli: quando sono molti, un client gli manda la copia compatta.
      L'ospite saluta con { t: 'ciao', y } e chiede le presenze; non manda altro. Il suo stato ("collego", "pronta", "staccata", "pieno")
      serve alla lavagna per dire che cosa succede: senza allineamento un ospite non ha nulla da mostrare. */
-  const COMPATTA = 150, PIENO = 4429, ATTESA_PIENO = 5000;
+  const COMPATTA = 150, PIENO = 4429, ATTESA_PIENO = 5000, SENZA_CODICE = (c) => c == null || c === 1005 || c === 1006; /* 1005 e 1006: la connessione è caduta senza dire perché */
   const cornice = (tipo, dati) => { const o = new Uint8Array(dati.length + 1); o[0] = tipo; o.set(dati, 1); return o; };
   class ProviderNuvola {
     constructor(doc, stanza, awareness, puoScrivere, ospite) {
@@ -59,7 +59,7 @@
     dici(s) { if (s === this.stato) return; this.stato = s; this.asc.slice().forEach((f) => { try { f(s); } catch (e) { console.error(e); } }); }
     suStato(f) { this.asc.push(f); return () => { this.asc = this.asc.filter((x) => x !== f); }; }
     /* troppi ospiti collegati (chiusura 4429): il server accetta la connessione e la chiude al primo messaggio, poi il canale riprova di
-       rado. Se il canale dice il codice della chiusura basta quello; altrimenti lo si riconosce così: l'ospite è senza allineamento, la
+       rado. Il canale dice il codice della chiusura e di norma basta quello; se manca (o la connessione cade senza dirlo) lo si riconosce così: l'ospite è senza allineamento, la
        connessione non si riapre per qualche secondo, e intanto il link vale ancora (la chiamata di lettura riesce). Con il saluto in
        corso si aspetta ancora: lo stato può essere grande. Un link caduto lo gestisce il guscio */
     veglia() { clearTimeout(this.tPieno); if (this.muto && !this.chiuso) this.tPieno = setTimeout(() => this.forsePieno(), ATTESA_PIENO); }
@@ -78,7 +78,7 @@
       if (m.t === 'chiuso') {
         const senzaRisposta = this.attesa; this.sinc = false; this.attesa = false; AW.removeAwarenessStates(this.aw, Array.from(this.aw.getStates().keys()).filter((k) => k !== this.doc.clientID), this);
         if (this.muto && m.codice === PIENO) this.dici('pieno');
-        else if (this.muto && senzaRisposta && m.codice == null) this.veglia();
+        else if (this.muto && senzaRisposta && SENZA_CODICE(m.codice)) this.veglia();
         else this.dici('staccata');
         return;
       }

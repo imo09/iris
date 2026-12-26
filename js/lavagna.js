@@ -555,7 +555,7 @@
     const barraMulti = !voto && !pres && selOgg.length > 1;
     const miei = Object.keys(voti).filter((k) => voti[k].includes(io)).length;
     const vuota = !nodi.length;
-    const classeLav = 'lav' + (ed ? '' : ' sola') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '');
+    const classeLav = 'lav' + (ed ? '' : ' sola') + (osp ? ' osp' : '') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '');
     return html`<${I.Ctx.Provider} value=${ctx}><${I.CtxVivo.Provider} value=${vivo}><div className=${classeLav} ref=${wrap} style=${seguito ? { '--col-seguito': seguito.colore } : undefined}
         onPointerDownCapture=${(e) => { if (seguito && !e.target.closest('.segui-pill')) fermaSegui(); penGiu(e); }} onPointerMove=${(e) => { muoviCursore(e); penMuovi(e); }} onPointerUp=${penSu} onPointerLeave=${() => pubblica('cursore', null)} onWheel=${() => { if (seguito) fermaSegui(); }}
         onDoubleClick=${(e) => { if (ed && !voto && !pennaAttiva && e.target.classList && e.target.classList.contains('react-flow__pane')) aggiungi('postit', null, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })); }}
@@ -605,7 +605,7 @@
         ${puoEsportare ? html`<button className="btn sm" data-pop="" onClick=${menuEsporta}><${Ico} n="down" /><span className="solo-l">Esporta</span></button>` : null}
         <button className="ib0" data-pop="" title="Vista" aria-label="Vista" onClick=${menuVista}><${Ico} n="menu" /></button><${Info} id="lavagna" />
       </div>
-      ${seguito ? html`<div className="segui-pill" style=${{ borderColor: seguito.colore }}>Stai seguendo ${seguito.nome} <button className="btn sm" onClick=${fermaSegui}>Smetti</button></div>` : null}
+      ${seguito ? html`<div className="segui-pill" style=${{ borderColor: seguito.colore }}><span className="sp-tx">Stai seguendo ${seguito.nome}</span> <button className="btn sm" onClick=${fermaSegui}>Smetti</button></div>` : null}
       <${I.PillolaPresentatore} awareness=${awareness} nascosta=${!!pres || !!seguito} segui=${segui} />
       ${riceve ? html`<div className="drop-msg">Rilascia per aggiungere</div>` : null}
       ${colleg !== 'pronta' && !pres ? html`<div className=${'stato-osp' + (vuota ? ' centro' : '')} role="status">${colleg === 'pieno' ? html`<p><b>Troppe persone stanno leggendo questa lavagna con il link.</b> ${vuota ? 'Appena si libera un posto si apre da sola.' : 'Quello che vedi può non essere aggiornato: appena si libera un posto riprende da sola.'}</p><button className="btn sm" onClick=${() => location.reload()}>Riprova ora</button>`

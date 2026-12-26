@@ -54,7 +54,7 @@
       serve: 'Discutere senza riempire la lavagna di testo.',
       come: 'Seleziona un oggetto e premi il fumetto nella sua barra, poi scrivi. Il numero sull\'oggetto conta i commenti da risolvere; toccandolo si apre il filo.',
       opzioni: '"Solo da risolvere" nasconde quelli chiusi. Toccando il nome dell\'oggetto la lavagna lo inquadra.',
-      attenzione: 'Ognuno elimina i propri commenti; un Admin anche quelli degli altri. Un commento eliminato si recupera con Annulla, nell\'avviso che compare subito dopo. Chi legge con un link non vede i commenti.' },
+      attenzione: 'Il testo di un commento lo cambia solo chi lo ha scritto. "Risolvi" e "Riapri" li usano l\'autore, gli Editor e gli Admin; il Lettore solo sui propri commenti. Ognuno elimina i propri commenti; un Admin anche quelli degli altri. Un commento eliminato si recupera con Annulla, nell\'avviso che compare subito dopo. Chi legge con un link non vede i commenti.' },
     { id: 'versioni', titolo: 'Versioni', breve: 'Fotografie della lavagna, da ripristinare se serve.',
       serve: 'Tornare indietro dopo un cambiamento grande.',
       come: 'Una versione si salva da sola alla prima modifica di ogni giorno; puoi salvarne una quando vuoi con una nota. Salvano e ripristinano Admin ed Editor; il Lettore vede l\'elenco.',

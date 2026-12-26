@@ -131,6 +131,6 @@
   /* pillola "X sta presentando" */
   I.PillolaPresentatore = function PillolaPresentatore({ awareness, nascosta, segui }) {
     const st = I.useStati(awareness), p = st.find((x) => !x.io && x.s.presenta);
-    return p && !nascosta ? html`<div className="segui-pill">${p.s.utente.nome} sta presentando <button className="btn sm" onClick=${() => segui(p)}>Segui</button></div>` : null;
+    return p && !nascosta ? html`<div className="segui-pill"><span className="sp-tx">${p.s.utente.nome} sta presentando</span> <button className="btn sm" onClick=${() => segui(p)}>Segui</button></div>` : null;
   };
 })(window.N = window.N || {});

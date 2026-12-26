@@ -1,5 +1,6 @@
 /* iris - pannelli laterali e barre degli oggetti: commenti, risultati della votazione, versioni, barra dell'oggetto e della selezione.
-   Ciò che è riservato agli Admin (titolare compreso) si legge dal contesto: eliminare i commenti altrui, azzerare voti e risposte */
+   Ciò che è riservato agli Admin (titolare compreso) si legge dal contesto: eliminare i commenti altrui, azzerare voti e risposte.
+   "Risolvi" e "Riapri" sul commento di un altro sono di Editor e Admin: il Lettore li trova solo sui propri */
 (function (N) {
   'use strict';
   const I = N.I, L = window.IrisLib, React = L.React, XY = L.XY, html = I.html, U = N.U, UI = N.UI, D = N.D;
@@ -18,7 +19,7 @@
       <div className="plista">${lista.length ? lista.map((x) => html`<div key=${x.id} className=${'pcom' + (x.risolto ? ' ris' : '')}>
         <div className="pct"><span dangerouslySetInnerHTML=${{ __html: UI.avatar(I.persona(x.autore), 24) }} /><b>${N.Shell.nome(x.autore)}</b><small className="muted">${U.fa(x.il)}</small></div>
         <button className="pogg" onClick=${() => vai(x.oggetto)}>${nomeOgg(x.oggetto)}</button><p>${x.testo}</p>
-        <div className="pazioni"><button className="btn sm link" onClick=${() => D.iris.aggiornaCommento(docId, x.id, { risolto: !x.risolto }).then(c.ricarica).catch(UI.errore)}>${x.risolto ? 'Riapri' : 'Risolvi'}</button>${x.autore === c.io || c.admin ? html`<button className="btn sm link" onClick=${() => D.iris.aggiornaCommento(docId, x.id, { eliminato: U.ora() }).then(() => { c.ricarica(); UI.toast('Commento eliminato', '', { testo: 'Annulla', fai: () => D.iris.aggiornaCommento(docId, x.id, { eliminato: null }).then(c.ricarica).catch(UI.errore) }); }).catch(UI.errore)}>Elimina</button>` : null}</div></div>`) : html`<p className="muted small">Nessun commento${aperti ? ' da risolvere' : ''}. Seleziona un oggetto e premi il fumetto per commentarlo.</p>`}</div>
+        <div className="pazioni">${x.autore === c.io || c.ed ? html`<button className="btn sm link" onClick=${() => D.iris.aggiornaCommento(docId, x.id, { risolto: !x.risolto }).then(c.ricarica).catch(UI.errore)}>${x.risolto ? 'Riapri' : 'Risolvi'}</button>` : null}${x.autore === c.io || c.admin ? html`<button className="btn sm link" onClick=${() => D.iris.aggiornaCommento(docId, x.id, { eliminato: U.ora() }).then(() => { c.ricarica(); UI.toast('Commento eliminato', '', { testo: 'Annulla', fai: () => D.iris.aggiornaCommento(docId, x.id, { eliminato: null }).then(c.ricarica).catch(UI.errore) }); }).catch(UI.errore)}>Elimina</button>` : null}</div></div>`) : html`<p className="muted small">Nessun commento${aperti ? ' da risolvere' : ''}. Seleziona un oggetto e premi il fumetto per commentarlo.</p>`}</div>
       ${focus && focus.id && M.oggetti.leggi(focus.id) ? html`<form className="pnuovo" onSubmit=${(e) => { e.preventDefault(); const t = e.target.t.value; D.iris.commenta(docId, focus.id, t).then(() => { e.target.t.value = ''; c.ricarica(); }).catch(UI.errore); }}>
         <textarea ref=${ta} name="t" rows="2" placeholder="Scrivi un commento" onKeyDown=${(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.target.form.requestSubmit(); }} /><button className="btn sm pri">Invia</button></form>` : null}</aside>`;
   };
