@@ -11,11 +11,14 @@
     "bindings": [{ "name": "DOC", "class_name": "Documento" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Documento"] }],
-  // freni: richieste di codice e tentativi di accesso per indirizzo IP, chiamate per persona
+  // freni: richieste di codice e tentativi di accesso per indirizzo IP, chiamate per persona,
+  // prove di password (per indirizzo IP all'accesso, per persona al cambio), lasciapassare (per persona chi lo chiede, per indirizzo IP chi lo usa)
   "ratelimits": [
     { "name": "FRENO_CODICI", "namespace_id": "4101", "simple": { "limit": 5, "period": 60 } },
     { "name": "FRENO_ACCESSO", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } },
-    { "name": "FRENO", "namespace_id": "4103", "simple": { "limit": 600, "period": 60 } }
+    { "name": "FRENO", "namespace_id": "4103", "simple": { "limit": 600, "period": 60 } },
+    { "name": "FRENO_ENTRA", "namespace_id": "4104", "simple": { "limit": 10, "period": 60 } },
+    { "name": "FRENO_PASSA", "namespace_id": "4105", "simple": { "limit": 20, "period": 60 } }
   ],
   "vars": {
     "MITTENTE": "noreply@nautargo.com",
