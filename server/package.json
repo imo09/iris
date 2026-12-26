@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "prova": "node prove/server.mjs"
+    "prova": "node prove/server.mjs && node prove/revisione.mjs && node prove/migrazione.mjs"
   },
   "devDependencies": {
     "wrangler": "^4"
