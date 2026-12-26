@@ -4,11 +4,12 @@
    Variabili facoltative: SOLO=1,4 (solo alcune aree), LOG_SERVER=<file con l'uscita di wrangler dev> (controllo dei log),
    TMP_PROVE=<cartella per i database temporanei della migrazione>.
    Le aree: 1 accesso, 2 permessi, 3 inviti, 4 ospite, 5 master (anche con la variabile MASTER vuota), 6 dati in ingresso,
-   7 migrazione, 8 crescita e costi. L'area 7 non usa il server; l'area 8 legge il database locale con wrangler.
-   L'area 5 chiede un codice per master@esempio.it e uno per secondo.master@esempio.it: il server ne concede 6 all'ora per indirizzo,
-   quindi non si lancia più di 6 volte in un'ora (contando anche prove/server.mjs, che usa lo stesso indirizzo).
-   Il master di prova spende inoltre 3 dei suoi 20 inviti al giorno a ogni lancio: oltre, l'area 5 si interrompe con "limite".
-   Con il master di prova in .dev.vars l'area 5 prova il master; senza la riga MASTER prova il caso della variabile vuota. */
+   7 migrazione, 8 crescita e costi. L'area 7 non usa il server; l'area 8 legge il database locale con wrangler e fa partire la pulizia
+   regolare del server (in locale la sveglia non suona da sola: la si chiama all'indirizzo /cdn-cgi/local/scheduled).
+   L'area 5 usa gli indirizzi fissi dei master di prova: i loro codici di accesso e i loro inviti si contano in uno spazio proprio di
+   ogni lancio (la modalità prova lo consente: campo "prova" della chiamata), così la batteria si può rilanciare quante volte si vuole.
+   Con il master di prova in .dev.vars l'area 5 prova il master; senza la riga MASTER prova il caso della variabile vuota.
+   Il dettaglio della migrazione (a gruppi, con interruzione dopo ogni istruzione e ripresa) è in prove/migrazione.mjs. */
 import { randomBytes, createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, cpSync, existsSync } from 'node:fs';
@@ -30,11 +31,13 @@ const ipCasuale = () => '10.' + Math.floor(Math.random() * 250) + '.' + Math.flo
 const segreti = [];
 let conto = 0;
 
+/* dopo una lunga pausa (l'area 7 non usa il server) la connessione tenuta aperta può essere stata chiusa: la chiamata non è partita, e si ripete una volta */
+const manda = async (url, opz) => { try { return await fetch(url, opz); } catch (e) { if (!e.cause || !/ECONNRESET|EPIPE|UND_ERR_SOCKET|other side closed/.test(String(e.cause.code) + String(e.cause.message))) throw e; await pausa(200); return fetch(url, opz); } };
 function cliente(nome) {
   const c = { token: null, lettura: null, tab: 't' + Math.random().toString(36).slice(2, 8), nome, app: 'iris', origine: 'http://localhost:8123', ip: ipCasuale() }; /* in locale ogni cliente ha un suo indirizzo di rete */
   c.intestazioni = () => Object.assign({ 'content-type': 'application/json', 'CF-Connecting-IP': c.ip }, c.origine ? { Origin: c.origine } : {}, c.token ? { authorization: 'Bearer ' + c.token } : c.lettura ? { authorization: 'Lettura ' + c.lettura } : {});
   /* risposta per intero: stato, testo, intestazioni, tempo */
-  c.grezza = async (f, a) => { const t0 = performance.now(), r = await fetch(API + '/rpc', { method: 'POST', headers: c.intestazioni(), body: JSON.stringify({ f, a, app: c.app || undefined, tab: c.tab }) }), t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* */ } return { stato: r.status, testo: t, j, ms: performance.now() - t0, intest: r.headers }; };
+  c.grezza = async (f, a) => { const t0 = performance.now(), r = await manda(API + '/rpc', { method: 'POST', headers: c.intestazioni(), body: JSON.stringify({ f, a, app: c.app || undefined, tab: c.tab, prova: c.prova || undefined }) }), t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* */ } return { stato: r.status, testo: t, j, ms: performance.now() - t0, intest: r.headers }; };
   c.rpc = async (f, ...a) => { const r = await c.grezza(f, a), j = r.j || { errore: { codice: 'forma', messaggio: r.testo.slice(0, 200) } }; if (j.errore) { const e = new Error(j.errore.messaggio); e.codice = j.errore.codice; e.stato = r.stato; e.attesa = j.errore.attesa; throw e; } return j.r; };
   c.errore = async (f, ...a) => { try { await c.rpc(f, ...a); return {}; } catch (e) { return e; } };
   c.fallisce = async (codice, f, ...a) => { const e = await c.errore(f, ...a); if (e.codice !== codice) console.log('  ' + f + ': atteso ' + codice + ', avuto ' + (e.codice ? e.codice + ' (' + e.message + ')' : 'una risposta')); return e.codice === codice; };
@@ -341,8 +344,10 @@ await area(4, 'ospite', async () => {
       if (cod !== 'accesso' && !(fn === 'zeno.salvaVista' && cod === 'vista' && a[0] !== undefined && typeof a[0] !== 'object' || fn === 'zeno.salvaVista' && cod === 'vista' && a.length === 0) && !((fn === 'accesso.utente' || fn === 'accesso.esci') && r.j && r.j.r === null)) aperte.push(fn + ' ' + r.testo.slice(0, 80)); }
     ok(FUNZIONI.length > 55 && aperte.length === 0, 'ospite: ogni funzione non ammessa risponde "accesso" (' + FUNZIONI.length + ' funzioni provate)', aperte); }
   /* solo il suo documento */
-  { const no = await mai(G, 'accesso', [['documenti.apri', altro.id], ['documenti.apri', di.id], ['zeno.carica', altro.id], ['zeno.avanzamento', altro.id], ['file.url', fAltro.id], ['documenti.apri', 'non-esiste'], ['documenti.apri', null], ['documenti.apri', [dz.id, dz.id]], ['documenti.apri', { id: dz.id }]]);
-    ok(no.length === 0 && (await G.rpc('file.url', f.id)).includes('QUJD') && (await G.rpc('file.url', 'non-esiste')) === null, 'ospite: il codice vale solo per il suo documento e per i suoi file', no); }
+  { const no = await mai(G, 'accesso', [['documenti.apri', altro.id], ['documenti.apri', di.id], ['zeno.carica', altro.id], ['zeno.avanzamento', altro.id], ['file.url', fAltro.id], ['documenti.apri', 'non-esiste'], ['documenti.apri', [dz.id, dz.id]], ['documenti.apri', { id: dz.id }], ['documenti.apri', 0], ['documenti.apri', false], ['zeno.carica', null]]);
+    /* senza identificativo (chi arriva da #/leggi/<codice> non lo conosce) l'ospite riceve il documento del suo codice, e solo quello: README, "Lettura con il link", punto 3 */
+    const suo = await G.rpc('documenti.apri', null), suoI = await Gi.rpc('documenti.apri', null);
+    ok(no.length === 0 && suo.id === dz.id && suo.ruolo === 'ospite' && suoI.id === di.id && (await G.rpc('file.url', f.id)).includes('QUJD') && (await G.rpc('file.url', 'non-esiste')) === null, 'ospite: il codice vale solo per il suo documento e per i suoi file', [no, suo.id === dz.id]); }
   /* niente email, commenti, storico */
   { const ap = await G.rpc('documenti.apri', dz.id), b = await G.rpc('zeno.carica', dz.id), pr = await G.rpc('profilo.leggi'), pr2 = await G.rpc('profilo.leggi', [T.u.id, E.u.id, 'x', (await nuovo('fuori')).u.id]), av = await G.rpc('zeno.avanzamento', dz.id), tutto = JSON.stringify([ap, b, pr, pr2, av]);
     ok(ap.ruolo === 'ospite' && ap.titolare === false && Object.keys(b.commenti).length === 0 && b.storico.length === 0 && b.celle['e1|c1'].v === 'visibile' && !tutto.includes('@') && !tutto.includes('commento riservato') && Object.keys(pr).length === 2 && Object.keys(pr2).length === 2 && pr[T.u.id].nome === 'Titolare Ospiti' && pr[E.u.id].nome === 'Utente',
@@ -394,19 +399,19 @@ await area(4, 'ospite', async () => {
 
 /* ------------------------------------------------------------------ 5. master ------------------------------------------------------------------ */
 await area(5, 'master', async () => {
-  const M = cliente('master'); await M.entra('master@esempio.it'); const O = await nuovo('m-tit'), Am = await nuovo('m-adm'), Em = await nuovo('m-edi'); await O.rpc('profilo.salva', { nome: 'Olga' });
+  const M = cliente('master'); M.prova = { spazio: 'r' + seme }; await M.entra('master@esempio.it'); const O = await nuovo('m-tit'), Am = await nuovo('m-adm'), Em = await nuovo('m-edi'); await O.rpc('profilo.salva', { nome: 'Olga' });
   const d = await O.rpc('documenti.crea', 'zeno', 'Riservato ' + seme); await O.rpc('condivisione.invita', d.id, Am.email, 'admin'); await O.rpc('condivisione.invita', d.id, Em.email, 'editor');
   await O.rpc('zeno.applica', d.id, [{ t: 'crea', tab: 'gruppi', dati: { id: 'g1', nome: 'Contenuto riservato' } }]); const f = await O.rpc('file.carica', d.id, 'data:text/plain;base64,QUJD', 'a.txt', 'text/plain');
   const registro = () => O.rpc('condivisione.registro', d.id);
   if (!M.u.master) {
     /* variabile MASTER vuota: nessuno è master, nemmeno l'indirizzo dedicato */
     const no = await mai(M, 'permesso', [['master.documenti', '', 1], ['master.registro', d.id], ['condivisione.membri', d.id], ['condivisione.links', d.id], ['condivisione.registro', d.id], ['condivisione.invita', d.id, 'master@esempio.it', 'admin'], ['condivisione.cambiaRuolo', d.id, Am.u.id, 'editor'], ['condivisione.cedi', d.id, Em.u.id], ['condivisione.rimuovi', d.id, Am.u.id, null], ['condivisione.lettura', d.id, false], ['condivisione.linkLettura', d.id, 0], ['documenti.apri', d.id], ['documenti.distruggi', d.id]]);
-    const S2 = cliente('m2'); await S2.entra('secondo.master@esempio.it'); const V = cliente('v'); await V.entra('vuoto-' + seme + '@esempio.it');
+    const S2 = cliente('m2'); S2.prova = M.prova; await S2.entra('secondo.master@esempio.it'); const V = cliente('v'); await V.entra('vuoto-' + seme + '@esempio.it');
     ok(M.u.master === undefined && (await M.rpc('accesso.utente')).master === undefined && S2.u.master === undefined && V.u.master === undefined && no.length === 0 && await V.fallisce('permesso', 'master.documenti', '', 1), 'MASTER vuota: nessuno è master, nemmeno gli indirizzi dedicati, e ogni funzione di gestione risponde "permesso"', no);
     console.log('  (variabile MASTER vuota: provato solo questo caso)'); return;
   }
   /* riconoscimento dell'indirizzo */
-  { const S2 = cliente('m2'); await S2.entra('  SECONDO.master@Esempio.IT ');
+  { const S2 = cliente('m2'); S2.prova = M.prova; await S2.entra('  SECONDO.master@Esempio.IT ');
     ok(M.u.master === true && S2.u.master === true && S2.u.email === 'secondo.master@esempio.it' && (await S2.rpc('accesso.utente')).master === true, 'master: maiuscole e spazi nella variabile e nell\'indirizzo non contano', S2.u); }
   { const no = []; for (const em of ['x' + seme + 'master@esempio.it', 'master@esempio.it.' + seme + '.example', 'master@esempio.it' + seme, 'master+' + seme + '@esempio.it', seme + '.secondo.master@esempio.it', 'mast\u00e9r' + seme + '@esempio.it', 'master@esempio.it,' + seme + '@esempio.it', 'master%40esempio.it' + seme + '@esempio.it', 'master@esempio.it@' + seme + '.example']) { const c = cliente('q'), x = await c.entra(em).catch((e) => ({ errore: e.codice })); if (x.profilo && (x.profilo.master || !(await c.fallisce('permesso', 'master.documenti', '', 1)))) no.push(em); }
     ok(no.length === 0 && await Am.fallisce('permesso', 'master.documenti', '', 1) && await Am.fallisce('permesso', 'master.registro', d.id) && await cliente('x').fallisce('accesso', 'master.documenti', '', 1), 'master: indirizzi simili a quello del master non lo sono; le funzioni di gestione rispondono "permesso" agli altri', no); }
@@ -513,22 +518,30 @@ await area(7, 'migrazione', async () => {
       'INSERT INTO documenti (id, app, titolo, descrizione, proprietario, creato, modificato, eliminato) VALUES (\'d' + i + '\', \'iris\', \'Documento ' + i + '\', \'\', \'u' + i + '\', \'2026-12-10T08:00:00.000Z\', \'2026-12-20T09:00:00.000Z\', NULL);', 'INSERT INTO membri (documento, utente, ruolo, dal) VALUES (\'d' + i + '\', \'u' + (1 + i % 12) + '\', \'' + (i % 2 ? 'editor' : 'lettore') + '\', \'2026-12-11T08:00:00.000Z\');',
       'INSERT INTO inviti (codice, tipo, documento, email, ruolo, creato, scadenza, usato) VALUES (\'inv' + i + '\', \'' + (i % 3 ? 'email' : 'link') + '\', \'d' + i + '\', ' + (i % 3 ? '\'nuovo' + i + '@esempio.it\'' : 'NULL') + ', \'editor\', \'2026-12-12T08:00:00.000Z\', NULL, NULL);');
     script('v06', dati); cpSync(join(base, 'v06'), join(base, 'intera'), { recursive: true });
-    const foto = (dir) => JSON.stringify([sql(dir, 'SELECT id, email, nome, preferenze, creato FROM profili ORDER BY id'), sql(dir, 'SELECT token, utente, creato, visto, scade FROM sessioni ORDER BY token'), sql(dir, 'SELECT id, app, titolo, proprietario, creato, modificato, eliminato FROM documenti ORDER BY id'), sql(dir, 'SELECT * FROM membri ORDER BY documento, utente'), sql(dir, 'SELECT codice, tipo, documento, email, ruolo, creato, scadenza, usato FROM inviti ORDER BY codice')]);
+    const foto = (dir) => JSON.stringify(d1(join(base, dir), '--command', ['SELECT id, email, nome, preferenze, creato FROM profili ORDER BY id', 'SELECT token, utente, creato, visto, scade FROM sessioni ORDER BY token', 'SELECT id, app, titolo, proprietario, creato, modificato, eliminato FROM documenti ORDER BY id', 'SELECT * FROM membri ORDER BY documento, utente', 'SELECT codice, tipo, documento, email, ruolo, creato, scadenza, usato FROM inviti ORDER BY codice'].join('; ')).map((r) => r.results));
     const prima = foto('v06'); file('intera', 'migrazioni/0.7.sql'); const dopo = foto('intera');
     ok(prima === dopo, 'migrazione: profili, sessioni, documenti, membri e inviti della 0.6 restano identici');
     { const s = sql('intera', 'SELECT COUNT(*) AS n, COUNT(DISTINCT id) AS ids, SUM(persistente) AS p, SUM(verifica) AS v FROM sessioni')[0], i = sql('intera', 'SELECT COUNT(*) AS n, SUM(da IS NOT NULL) AS da, SUM(link IS NULL) AS senza FROM inviti')[0], dd = sql('intera', 'SELECT SUM(lettura) AS l, COUNT(*) AS n FROM documenti')[0], pr = sql('intera', 'SELECT COUNT(*) AS n FROM profili WHERE password IS NOT NULL')[0];
       ok(s.n === 12 && s.ids === 12 && s.p === 12 && s.v === 0 && i.n === 12 && i.da === 12 && i.senza === 12 && dd.l === dd.n && pr.n === 0, 'migrazione: le sessioni aperte restano valide con un identificativo proprio; nessuna password, nessun link d\'invito e nessun link di lettura nasce da solo', [s, i, dd, pr]);
       ok(sql('intera', 'SELECT COUNT(*) AS n FROM membri WHERE ruolo NOT IN (\'lettore\', \'editor\', \'admin\')')[0].n === 0 && sql('intera', 'SELECT COUNT(*) AS n FROM inviti WHERE tipo = \'lettura\'')[0].n === 0, 'migrazione: nessun ruolo sconosciuto e nessun link di lettura dopo il passaggio'); }
     const seconda = prova(() => file('intera', 'migrazioni/0.7.sql')); ok(!!seconda && foto('intera') === dopo, 'migrazione applicata due volte: la seconda si ferma e non tocca i dati', seconda);
-    /* interruzione a metà: si applicano solo le prime istruzioni, poi si rilancia il file intero */
-    const istruzioni = readFileSync('migrazioni/0.7.sql', 'utf8').split('\n').filter((r) => !/^\s*--/.test(r)).join('\n').split(';').map((x) => x.trim()).filter(Boolean).map((x) => x + ';'), tagli = [['dopo la prima istruzione (colonna password)', 1], ['dopo la copia delle sessioni, prima di DROP TABLE sessioni', istruzioni.findIndex((x) => /^DROP TABLE sessioni/.test(x))], ['tra DROP TABLE sessioni e RENAME', istruzioni.findIndex((x) => /^DROP TABLE sessioni/.test(x)) + 1], ['prima di ALTER TABLE documenti', istruzioni.findIndex((x) => /^ALTER TABLE documenti/.test(x))]];
-    const esiti = [];
+    /* interruzione a metà: si applicano solo le prime istruzioni. La migrazione è fatta di sole aggiunte: in ogni punto la tabella delle sessioni
+       c'è, con tutte le sue righe, e nessuna tabella manca; applicando il resto si arriva allo stesso risultato (il dettaglio, con un taglio dopo
+       ogni istruzione e la ripresa guidata dai controlli, è in prove/migrazione.mjs) */
+    const istruzioni = readFileSync('migrazioni/0.7.sql', 'utf8').split('\n').filter((r) => !/^\s*--/.test(r)).join('\n').split(';').map((x) => x.trim()).filter(Boolean).map((x) => x + ';'), primaColonna = istruzioni.findIndex((x) => /^ALTER TABLE/.test(x));
+    const tagli = [['dopo le tabelle nuove, prima delle colonne', primaColonna], ['dopo la prima colonna (password)', primaColonna + 1], ['a metà delle colonne delle sessioni', istruzioni.findIndex((x) => /^ALTER TABLE sessioni ADD COLUMN etichetta/.test(x))], ['prima di ALTER TABLE documenti', istruzioni.findIndex((x) => /^ALTER TABLE documenti/.test(x))], ['dopo le colonne, prima dei dati', istruzioni.findIndex((x) => /^UPDATE sessioni/.test(x))]];
+    ok(!istruzioni.some((x) => /\b(DROP|RENAME)\b/.test(x)) && tagli.every(([, k]) => k > 0), 'migrazione: nessuna istruzione toglie o rinomina una tabella', tagli.map((t) => t[1]));
+    const esiti = [], tabelleIntera = tabelle('intera').join();
     for (const [nome, k] of tagli) { const dir = 'taglio' + k; cpSync(join(base, 'v06'), join(base, dir), { recursive: true }); script(dir, istruzioni.slice(0, k));
-      const t = tabelle(dir), sessioniVive = t.includes('sessioni') ? sql(dir, 'SELECT COUNT(*) AS n FROM sessioni')[0].n : null, salvate = t.includes('sessioni_07') ? sql(dir, 'SELECT COUNT(*) AS n FROM sessioni_07')[0].n : null, errore = prova(() => file(dir, 'migrazioni/0.7.sql'));
-      const finita = !errore && tabelle(dir).join() === tabelle('intera').join(); esiti.push({ taglio: nome, tabellaSessioni: sessioniVive === null ? 'assente' : sessioniVive + ' righe', copia: salvate, ripresa: finita ? 'riuscita' : 'si ferma: ' + (errore || '').slice(0, 120) }); }
-    /* non è una regola scritta, quindi non è un controllo: si annota soltanto se, rilanciando il file, la migrazione si completa */
-    console.log('  migrazione interrotta e rilanciata: ' + esiti.map((e) => e.taglio + ' -> tabella sessioni ' + e.tabellaSessioni + ', rilancio ' + (e.ripresa === 'riuscita' ? 'riuscito' : 'fermo alla prima istruzione')).join('; '));
-    ok(esiti.every((e) => e.tabellaSessioni !== 'assente' || e.copia === 12), 'migrazione interrotta: in nessun punto si perdono righe (le sessioni stanno in una delle due tabelle)', esiti);
+      const t = tabelle(dir), sessioniVive = t.includes('sessioni') ? sql(dir, 'SELECT COUNT(*) AS n FROM sessioni')[0].n : null, mancanti = ['profili', 'sessioni', 'documenti', 'membri', 'inviti'].filter((x) => !t.includes(x)), intatti = foto(dir) === prima;
+      /* il Worker della 0.6 apre e legge una sessione sul database lasciato a metà */
+      const usa06 = prova(() => script(dir, ['INSERT INTO sessioni (token, utente, creato, visto, scade) VALUES (\'nuova06\', \'u1\', 1, 1, 4000000000000);', 'SELECT p.*, s.visto AS s_visto FROM sessioni s JOIN profili p ON p.id = s.utente WHERE s.token = \'nuova06\' AND s.scade > 5;', 'DELETE FROM sessioni WHERE token = \'nuova06\';']));
+      const rilancio = prova(() => file(dir, 'migrazioni/0.7.sql')), fermo = foto(dir) === prima, errore = rilancio === null ? null : prova(() => script(dir, istruzioni.slice(k)));
+      const finita = !errore && tabelle(dir).join() === tabelleIntera && foto(dir) === dopo && sql(dir, 'SELECT COUNT(*) AS n, COUNT(DISTINCT id) AS d FROM sessioni WHERE id <> \'\'')[0].d === 12;
+      esiti.push({ taglio: nome, tabellaSessioni: sessioniVive === null ? 'assente' : sessioniVive + ' righe', mancanti, intatti, worker06: usa06 === null, rilancioDelFileIntero: rilancio === null ? 'riuscito' : fermo ? 'si ferma senza danni' : 'si ferma e lascia danni', ripresa: finita ? 'riuscita' : 'no: ' + (errore || 'risultato diverso').slice(0, 120) }); }
+    console.log('  migrazione interrotta: ' + esiti.map((e) => e.taglio + ' -> tabella sessioni ' + e.tabellaSessioni + ', file intero rilanciato: ' + e.rilancioDelFileIntero + ', ripresa dal punto di interruzione: ' + e.ripresa).join('; '));
+    ok(esiti.every((e) => e.tabellaSessioni === '12 righe' && e.mancanti.length === 0 && e.intatti), 'migrazione interrotta: in nessun punto si perdono righe o manca una tabella (le sessioni restano al loro posto)', esiti);
+    ok(esiti.every((e) => e.worker06 && e.rilancioDelFileIntero !== 'si ferma e lascia danni' && e.ripresa === 'riuscita'), 'migrazione interrotta: in ogni punto il Worker della 0.6 continua a lavorare, il file intero rilanciato non fa danni e il resto delle istruzioni completa la migrazione', esiti);
     /* un file che fallisce a metà: in locale ciò che precede resta scritto? */
     { cpSync(join(base, 'v06'), join(base, 'atomica'), { recursive: true }); const err = prova(() => script('atomica', ['ALTER TABLE profili ADD COLUMN prova_a TEXT;', 'CREATE TABLE prova_b (x TEXT);', 'INSERT INTO tabella_che_non_esiste VALUES (1);', 'CREATE TABLE prova_c (x TEXT);'])), t = tabelle('atomica'), col = sql('atomica', 'SELECT COUNT(*) AS n FROM pragma_table_info(\'profili\') WHERE name = \'prova_a\'')[0].n;
       console.log('  file che fallisce alla terza istruzione, in locale: ' + (col || t.includes('prova_b') ? 'le istruzioni precedenti RESTANO scritte' : 'nessuna istruzione resta scritta (tutto o niente)'));
@@ -541,7 +554,7 @@ await area(8, 'crescita e costi', async () => {
   /* registro: restano le ultime 500 righe per documento */
   const R = await nuovo('reg'), dr = await R.rpc('documenti.crea', 'iris', 'Registro'); for (let i = 0; i < 520; i++) await R.rpc('condivisione.lettura', dr.id, i % 2 === 1);
   ok((await R.rpc('condivisione.registro', dr.id)).length === 200, 'registro: se ne leggono al massimo 200 righe');
-  /* sessioni: al massimo 50 per persona; quelle scadute spariscono al primo accesso di chiunque */
+  /* sessioni: al massimo 50 per persona; quelle scadute spariscono alla prima pulizia */
   const S = await conPassword(await nuovo('molte')); const brevi = []; for (let i = 0; i < 3; i++) brevi.push(await conChiave(S.email, S.k, { provaMs: 600 })); await inParallelo(56, 3, () => conChiave(S.email, S.k, true));
   const el = await (await conChiave(S.email, S.k, true)).rpc('accesso.sessioni'); ok(el.length === 50, 'sessioni: al massimo 50 per persona', el.length);
   /* tentativi: una riga per indirizzo provato, anche inventato */
@@ -550,14 +563,14 @@ await area(8, 'crescita e costi', async () => {
   const usato = await nuovo('cod-usato'), maiNato = 'cod-mai-' + seme + '@esempio.it'; await cliente('x').rpc('accesso.inviaCodice', maiNato);
   /* lasciapassare mai usati */
   const LP = await nuovo('lp'); for (let i = 0; i < 5; i++) segreti.push((await LP.rpc('accesso.lasciapassare', 'zeno')).gettone);
-  await pausa(700); await nuovo('pulizia');
+  await pausa(700); await nuovo('pulizia'); { const r = await fetch(API + '/cdn-cgi/local/scheduled'); ok(r.status === 200, 'pulizia regolare: la sveglia del server risponde', r.status); await r.text(); }
   const tabelle = ['profili', 'codici', 'tentativi', 'sessioni', 'lasciapassare', 'collegamenti', 'documenti', 'membri', 'inviti', 'inviti_spediti', 'registro', 'contatti', 'file', 'viste', 'contatori'];
   const out = d1(null, '--command', tabelle.map((t) => 'SELECT * FROM ' + t).join('; ') + '; SELECT documento, COUNT(*) AS n FROM registro GROUP BY documento ORDER BY n DESC LIMIT 3; SELECT ' + tabelle.map((t) => '(SELECT COUNT(*) FROM ' + t + ') AS ' + t).join(', ')).map((r) => r.results), db = Object.fromEntries(tabelle.map((t, i) => [t, out[i]]));
   console.log('  righe per tabella nel database locale: ' + JSON.stringify(out[tabelle.length + 1][0]));
   ok(out[tabelle.length][0].n <= 500 && db.registro.filter((x) => x.documento === dr.id).length === 500, 'registro: 520 azioni su un documento lasciano 500 righe', out[tabelle.length][0]);
   ok(!brevi.some((b) => db.sessioni.some((s) => s.token === impronta(b.token))) && db.sessioni.filter((s) => s.utente === S.u.id).length === 50 && !db.sessioni.some((s) => s.scade < Date.now() - 5000), 'sessioni: le scadute sono cancellate, le eccedenti pure');
-  ok(db.lasciapassare.every((l) => /^[0-9a-f]{64}$/.test(l.gettone)) && db.lasciapassare.filter((l) => l.scade < Date.now() - 31000).length === 0, 'lasciapassare: restano solo quelli non scaduti (pulizia a ogni accesso)');
-  ok(fant.every((h) => db.tentativi.some((t) => t.chiave === h)) && !JSON.stringify(db.tentativi).includes('@'), 'tentativi: gli indirizzi provati restano solo come impronta (la pulizia arriva dopo un giorno, al primo accesso di chiunque)');
+  ok(db.lasciapassare.every((l) => /^[0-9a-f]{64}$/.test(l.gettone)) && db.lasciapassare.filter((l) => l.scade < Date.now() - 31000).length === 0, 'lasciapassare: restano solo quelli non scaduti (pulizia regolare)');
+  ok(fant.every((h) => db.tentativi.some((t) => t.chiave === h)) && !JSON.stringify(db.tentativi).includes('@'), 'tentativi: gli indirizzi provati restano solo come impronta (la pulizia regolare li toglie dopo un giorno)');
   /* nessun segreto in chiaro: gettoni, chiavi, link, richieste, lasciapassare, token degli inviti e codici di lettura che ne derivano */
   { const tutto = JSON.stringify(db), visti = segreti.filter((x) => typeof x === 'string' && x.length >= 20 && tutto.includes(x));
     ok(segreti.length > 30 && visti.length === 0, 'database: nessun gettone, chiave, link, lasciapassare o token d\'invito in chiaro (' + segreti.length + ' segreti cercati)', visti.length);
