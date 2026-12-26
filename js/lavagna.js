@@ -135,7 +135,7 @@
     const inquadra = (ids, opz) => rf.fitView(Object.assign({ nodes: ids.map((id) => ({ id })), duration: I.dur(300), maxZoom: 1.2, padding: 0.6 }, opz || {}));
     const vaiOggetto = (id) => { if (!rf.getNode(id)) return; rf.setNodes((ns) => ns.map((x) => (x.selected === (x.id === id) ? x : Object.assign({}, x, { selected: x.id === id })))); inquadra([id]); };
     const passoPres = (lista2, i) => { const f = lista2[i]; if (!f) return; const ids = [f.id].concat(M.oggetti.tutti().filter((x) => x.id !== f.id && I.dentro(f, x)).map((x) => x.id)); rf.fitView({ nodes: ids.map((id) => ({ id })), padding: 0.04, duration: I.dur(400) }); pubblica('presenta', { cornice: f.id }); }; /* l'ospite presenta per sé: gli altri non lo vedono */
-    const avviaPres = () => { const l = I.ordineCornici(M); if (!l.length) return UI.toast('Per presentare aggiungi almeno una cornice'); setPann(null); setPres({ i: 0, lista: l }); try { wrap.current.requestFullscreen && wrap.current.requestFullscreen().catch(() => {}); } catch (e) { /* */ } setTimeout(() => passoPres(l, 0), 120); };
+    const avviaPres = () => { const l = I.ordineCornici(M); if (!l.length) return UI.toast(ed ? 'Per presentare aggiungi almeno una cornice' : 'Non ci sono cornici da presentare'); setPann(null); setPres({ i: 0, lista: l }); try { wrap.current.requestFullscreen && wrap.current.requestFullscreen().catch(() => {}); } catch (e) { /* */ } setTimeout(() => passoPres(l, 0), 120); };
     const vaiPres = (d) => setPres((p) => { if (!p) return p; const i = d === 'inizio' ? 0 : d === 'fine' ? p.lista.length - 1 : Math.max(0, Math.min(p.lista.length - 1, p.i + d)); if (i !== p.i) setTimeout(() => passoPres(p.lista, i), 0); return Object.assign({}, p, { i }); });
     const esciPres = () => { setPres(null); pubblica('presenta', null); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ } setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 100); };
     useEffect(() => {
@@ -554,7 +554,7 @@
     const barraMulti = !voto && !pres && selOgg.length > 1;
     const miei = Object.keys(voti).filter((k) => voti[k].includes(io)).length;
     const vuota = !nodi.length;
-    const classeLav = 'lav' + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '');
+    const classeLav = 'lav' + (ed ? '' : ' sola') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '');
     return html`<${I.Ctx.Provider} value=${ctx}><${I.CtxVivo.Provider} value=${vivo}><div className=${classeLav} ref=${wrap} style=${seguito ? { '--col-seguito': seguito.colore } : undefined}
         onPointerDownCapture=${(e) => { if (seguito && !e.target.closest('.segui-pill')) fermaSegui(); penGiu(e); }} onPointerMove=${(e) => { muoviCursore(e); penMuovi(e); }} onPointerUp=${penSu} onPointerLeave=${() => pubblica('cursore', null)} onWheel=${() => { if (seguito) fermaSegui(); }}
         onDoubleClick=${(e) => { if (ed && !voto && !pennaAttiva && e.target.classList && e.target.classList.contains('react-flow__pane')) aggiungi('postit', null, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })); }}

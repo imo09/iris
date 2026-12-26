@@ -40,7 +40,7 @@
      Il server conserva gli aggiornamenti senza interpretarli: quando sono molti, un client gli manda la copia compatta.
      L'ospite saluta con { t: 'ciao', y } e chiede le presenze; non manda altro. Il suo stato ("collego", "pronta", "staccata", "pieno")
      serve alla lavagna per dire che cosa succede: senza allineamento un ospite non ha nulla da mostrare. */
-  const COMPATTA = 150, PIENO = 4429, ATTESA_PIENO = 3500;
+  const COMPATTA = 150, PIENO = 4429, ATTESA_PIENO = 5000;
   const cornice = (tipo, dati) => { const o = new Uint8Array(dati.length + 1); o[0] = tipo; o.set(dati, 1); return o; };
   class ProviderNuvola {
     constructor(doc, stanza, awareness, puoScrivere, ospite) {
@@ -53,15 +53,18 @@
       doc.on('update', this.suUp); awareness.on('update', this.suAw);
       this.stacca = this.ch.on((m) => this.ricevi(m));
       if (this.ch.aperto) this.saluta();
+      this.veglia();
     }
-    saluta() { this.sinc = false; this.attesa = true; this.rotti = 0; this.iniz = []; clearTimeout(this.tPieno); this.ch.invia(this.muto ? { t: 'ciao', y: true } : { t: 'ciao', cid: this.doc.clientID, y: true }); }
+    saluta() { this.sinc = false; this.attesa = true; this.rotti = 0; this.iniz = []; this.ch.invia(this.muto ? { t: 'ciao', y: true } : { t: 'ciao', cid: this.doc.clientID, y: true }); }
     dici(s) { if (s === this.stato) return; this.stato = s; this.asc.slice().forEach((f) => { try { f(s); } catch (e) { console.error(e); } }); }
     suStato(f) { this.asc.push(f); return () => { this.asc = this.asc.filter((x) => x !== f); }; }
-    /* troppi ospiti collegati (chiusura 4429): il server accetta la connessione e la chiude al saluto, e il canale riprova di rado.
-       Quando il canale non dice il codice della chiusura lo si riconosce così: saluto senza risposta, connessione non riaperta dopo
-       qualche secondo, e intanto il link vale ancora (la chiamata di lettura riesce). Un link caduto lo gestisce il guscio */
+    /* troppi ospiti collegati (chiusura 4429): il server accetta la connessione e la chiude al primo messaggio, poi il canale riprova di
+       rado. Se il canale dice il codice della chiusura basta quello; altrimenti lo si riconosce così: l'ospite è senza allineamento, la
+       connessione non si riapre per qualche secondo, e intanto il link vale ancora (la chiamata di lettura riesce). Con il saluto in
+       corso si aspetta ancora: lo stato può essere grande. Un link caduto lo gestisce il guscio */
+    veglia() { clearTimeout(this.tPieno); if (this.muto && !this.chiuso) this.tPieno = setTimeout(() => this.forsePieno(), ATTESA_PIENO); }
     async forsePieno() {
-      if (this.chiuso || this.sinc || this.ch.aperto) return;
+      if (this.chiuso || this.sinc) return; if (this.ch.aperto) return this.veglia();
       try { await D.documenti.apri(this.stanza); } catch (e) { if (e.codice === 'rete') this.dici('staccata'); return; }
       if (!this.chiuso && !this.sinc && !this.ch.aperto) this.dici('pieno');
     }
@@ -75,7 +78,7 @@
       if (m.t === 'chiuso') {
         const senzaRisposta = this.attesa; this.sinc = false; this.attesa = false; AW.removeAwarenessStates(this.aw, Array.from(this.aw.getStates().keys()).filter((k) => k !== this.doc.clientID), this);
         if (this.muto && m.codice === PIENO) this.dici('pieno');
-        else if (this.muto && senzaRisposta && m.codice == null) { clearTimeout(this.tPieno); this.tPieno = setTimeout(() => this.forsePieno(), ATTESA_PIENO); }
+        else if (this.muto && senzaRisposta && m.codice == null) this.veglia();
         else this.dici('staccata');
         return;
       }
@@ -98,7 +101,7 @@
           if (m.n > COMPATTA || this.rotti) { const s = Y.encodeStateAsUpdate(this.doc), c = new Uint8Array(s.length + 5); c[0] = 2; new DataView(c.buffer).setUint32(1, m.seq); c.set(s, 5); this.ch.invia(c); }
         }
         if (typeof m.ora === 'number') N.Nuvola.scarto = m.ora - Date.now();
-        this.mioStato(); this.ch.invia({ t: 'awq' }); this.dici('pronta'); this.fatto(true); return;
+        clearTimeout(this.tPieno); this.mioStato(); this.ch.invia({ t: 'awq' }); this.dici('pronta'); this.fatto(true); return;
       }
       if (m.t === 'awq') return this.mioStato();
       if (m.t === 'via' && m.cid != null) return AW.removeAwarenessStates(this.aw, [m.cid], this);
