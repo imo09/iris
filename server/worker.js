@@ -1198,9 +1198,16 @@ export class Documento extends DurableObject {
     let righe = TAB_Z.concat(['celle']).reduce((n, t) => n + Object.keys(b[t]).length, 0), scritte = 0;
     for (const op of ops) {
       if (!op || typeof op !== 'object') { rifiuta(op, 'Operazione non valida'); continue; }
-      const dati = op.dati && typeof op.dati === 'object' && !Array.isArray(op.dati) ? op.dati : null, tabOk = TAB_Z.includes(op.tab);
+      let dati = op.dati && typeof op.dati === 'object' && !Array.isArray(op.dati) ? op.dati : null; const tabOk = TAB_Z.includes(op.tab);
       const mio = op.tab === 'commenti' && ((op.t === 'crea' && dati && chiave(dati.id) && (!ha(b.commenti, dati.id) || b.commenti[dati.id].autore === chi)) || (op.t === 'agg' && chiave(op.id) && ha(b.commenti, op.id) && b.commenti[op.id].autore === chi));
       if (r === 'lettore' && !mio) { rifiuta(op, 'Ruolo Lettore: puoi solo commentare'); continue; }
+      /* commenti: li modifica solo il loro autore. Sul commento di un altro, Editor e Admin possono soltanto segnarlo risolto o riaprirlo,
+         e il solo Admin (titolare compreso) eliminarlo o ripristinarlo: ogni altro campo si scarta, e riscriverlo creandolo di nuovo non vale */
+      if (op.tab === 'commenti' && !mio && (op.t === 'crea' ? dati && chiave(dati.id) && ha(b.commenti, dati.id) : op.t === 'agg' && chiave(op.id) && ha(b.commenti, op.id))) {
+        const resta = {}; if (op.t === 'agg' && dati && typeof dati.risolto === 'boolean') resta.risolto = dati.risolto; if (op.t === 'agg' && dati && r === 'admin' && ha(dati, 'eliminato')) resta.eliminato = dati.eliminato;
+        if (!Object.keys(resta).length) { rifiuta(op, dati && ha(dati, 'eliminato') ? 'Puoi eliminare solo i tuoi commenti' : 'Puoi modificare solo i tuoi commenti'); continue; }
+        dati = resta;
+      }
       if (op.t === 'cella') {
         if (!chiave(op.el) || !chiave(op.col)) { rifiuta(op, 'Operazione non valida'); continue; }
         const k = op.el + '|' + op.col, cur = ha(b.celle, k) ? b.celle[k] : null;
@@ -1299,9 +1306,10 @@ export class Documento extends DurableObject {
   irisAggiornaCommento(chi, r, cid, dati, tab) {
     const riga = this.sql.exec('SELECT v FROM commenti WHERE id = ?', cid).toArray()[0]; if (!riga) return {};
     const c = JSON.parse(riga.v);
+    /* un commento lo modifica solo il suo autore. Sul commento di un altro, Editor e Admin possono soltanto segnarlo risolto o riaprirlo,
+       e il solo Admin (titolare compreso) eliminarlo o ripristinarlo; il Lettore tocca solo i propri */
     if (c.autore !== chi && r === 'lettore') return { errore: ['permesso', 'Puoi modificare solo i tuoi commenti'] };
-    if (dati.eliminato && c.autore !== chi && r !== 'admin') return { errore: ['permesso', 'Puoi eliminare solo i tuoi commenti'] };
-    /* campi modificabili: risolto ed eliminato per chi ne ha il ruolo, il testo solo per l'autore */
+    if (dati.eliminato !== undefined && c.autore !== chi && r !== 'admin') return { errore: ['permesso', 'Puoi eliminare solo i tuoi commenti'] };
     const n = Object.assign({}, c);
     if (typeof dati.risolto === 'boolean') n.risolto = dati.risolto;
     if (dati.eliminato !== undefined) n.eliminato = dati.eliminato ? ora() : null;
