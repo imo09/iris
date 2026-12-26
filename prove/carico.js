@@ -9,7 +9,7 @@ const TIPI = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: '
   const p = await ctx.newPage(); const err = []; p.on('pageerror', (e) => err.push(e.message));
   await p.goto(URL); await p.waitForSelector('.acard'); await p.getByRole('button', { name: /Simo|Admin/ }).first().click(); await p.waitForSelector('.home');
   await p.evaluate(async (n) => {
-    const D = window.N.D, d = await D.documenti.crea('iris', 'Carico ' + n, 'i-carico-' + n), x = await D.iris.apri(d.id), m = x.doc.getMap('oggetti'), c = x.doc.getMap('connettori'), col = Object.values(window.N.I.COLORI);
+    const D = window.N.D, d = await D.documenti.crea('iris', 'Carico ' + n, '', 'i-carico-' + n), x = await D.iris.apri(d.id), m = x.doc.getMap('oggetti'), c = x.doc.getMap('connettori'), col = Object.values(window.N.I.COLORI);
     x.doc.transact(() => { for (let i = 0; i < n; i++) { const o = { id: 'o' + i, tipo: 'postit', x: (i % 40) * 180, y: Math.floor(i / 40) * 160, w: 160, h: 140, testo: 'Idea numero ' + i + ' con un testo di media lunghezza', colore: col[i % col.length], z: i + 1, voti: [] }; m.set(o.id, o); if (i % 10 === 1) c.set('c' + i, { id: 'c' + i, da: 'o' + (i - 1), a: 'o' + i, daH: 'r', aH: 'l', testo: '' }); } }, 'azione');
     await new Promise((ok) => setTimeout(ok, 600)); x.chiudi();
   }, N_OGG);

@@ -1,4 +1,4 @@
-/* nucleo - prova della migrazione 0.7. Avvio (dalla cartella server, senza server acceso): `node prove/migrazione.mjs`.
+/* nucleo - prova delle migrazioni 0.7 e 0.8. Avvio (dalla cartella server, senza server acceso): `node prove/migrazione.mjs`.
    Crea in una cartella temporanea un database con lo schema della 0.6 (prove/schema-0.6.sql) e dei dati, e prova la migrazione
    migrazioni/0.7.sql nei tre modi in cui si può applicare:
    1. tutta insieme (il file intero): nessun dato perso, struttura uguale a quella di schema.sql da zero, seconda applicazione senza danni;
@@ -41,13 +41,16 @@ const IMMAGINE = ['SELECT id, email, nome, avatar, preferenze, creato FROM profi
 const immagine = (dir) => JSON.stringify(d1(dir, '--command', IMMAGINE.join('; ')).map((r) => r.results));
 
 /* la migrazione come la legge chi la applica: i gruppi, le loro istruzioni, il controllo e il risultato atteso di ciascuno */
-const gruppi = [];
-for (const r of readFileSync('migrazioni/0.7.sql', 'utf8').split('\n')) {
-  const g = /^-- GRUPPO (\d+)/.exec(r), c = /^-- controllo: (.+)$/.exec(r), a = /^-- atteso: (.+)$/.exec(r), G = gruppi[gruppi.length - 1];
-  if (g) gruppi.push({ n: +g[1], ripetibile: /Ripetibile/.test(r), controllo: '', atteso: '', testo: [] });
-  else if (G && c) G.controllo = c[1]; else if (G && a) G.atteso = a[1]; else if (G && !/^\s*--/.test(r)) G.testo.push(r);
-}
-gruppi.forEach((G) => { G.istruzioni = G.testo.join('\n').split(/;[ \t]*(?:\n|$)/).map((x) => x.trim()).filter(Boolean).map((x) => x + ';'); });
+const leggiGruppi = (nome) => {
+  const gruppi = [];
+  for (const r of readFileSync(nome, 'utf8').split('\n')) {
+    const g = /^-- GRUPPO (\d+)/.exec(r), c = /^-- controllo: (.+)$/.exec(r), a = /^-- atteso: (.+)$/.exec(r), G = gruppi[gruppi.length - 1];
+    if (g) gruppi.push({ n: +g[1], ripetibile: /Ripetibile/.test(r), controllo: '', atteso: '', testo: [] });
+    else if (G && c) G.controllo = c[1]; else if (G && a) G.atteso = a[1]; else if (G && !/^\s*--/.test(r)) G.testo.push(r);
+  }
+  gruppi.forEach((G) => { G.istruzioni = G.testo.join('\n').split(/;[ \t]*(?:\n|$)/).map((x) => x.trim()).filter(Boolean).map((x) => x + ';'); }); return gruppi;
+};
+const gruppi = leggiGruppi('migrazioni/0.7.sql');
 const tutte = gruppi.flatMap((G) => G.istruzioni), [G1, G2, G3] = gruppi;
 /* il risultato di un controllo è quello atteso? "N righe (a, b, c)" oppure "nome = valore, nome = valore" */
 const completo = (G, righe) => { const m = /^(\d+) righe \((.+)\)$/.exec(G.atteso); if (m) return righe.length === +m[1] && m[2].split(',').map((x) => x.trim()).sort().join() === righe.map((x) => Object.values(x)[0]).sort().join(); return righe.length === 1 && G.atteso.split(',').every((x) => { const [k, v] = x.split('=').map((y) => y.trim()); return String(righe[0][k]) === v; }); };
@@ -100,8 +103,8 @@ try {
   { const x = sql('vecchio', 'SELECT (SELECT COUNT(*) FROM documenti WHERE lettura = 1) AS lettura, (SELECT COUNT(*) FROM profili WHERE password IS NULL) AS senza, (SELECT COUNT(*) FROM tentativi) + (SELECT COUNT(*) FROM lasciapassare) + (SELECT COUNT(*) FROM collegamenti) + (SELECT COUNT(*) FROM registro) + (SELECT COUNT(*) FROM eliminati) + (SELECT COUNT(*) FROM inviti_spediti) AS nuove')[0]; ok(x.lettura === 30 && x.senza === 40 && x.nuove === 0, 'documenti con la lettura accesa, profili senza password, tabelle nuove vuote', x); }
   ok(gruppi.every((G) => completo(G, sql('vecchio', G.controllo))), 'dopo il file intero i controlli dei tre gruppi danno il risultato atteso', gruppi.map((G) => sql('vecchio', G.controllo)));
 
-  /* stessa struttura di schema.sql applicato a un database vuoto */
-  file('nuovo', 'schema.sql');
+  /* stessa struttura dello schema della 0.7 (prove/schema-0.7.sql) applicato a un database vuoto */
+  file('nuovo', 'prove/schema-0.7.sql');
   const a = struttura('vecchio'), b = struttura('nuovo'), forma = JSON.stringify(b);
   ok(a.colonne.length > 60 && JSON.stringify(a.colonne) === JSON.stringify(b.colonne), 'colonne uguali a quelle di schema.sql', a.colonne.filter((x, i) => JSON.stringify(x) !== JSON.stringify(b.colonne[i])).slice(0, 3));
   ok(a.indici.length > 15 && JSON.stringify(a.indici) === JSON.stringify(b.indici), 'indici uguali a quelli di schema.sql', [a.indici.length, b.indici.length]);
@@ -109,7 +112,7 @@ try {
   ok(fallisce(() => sql('vecchio', 'INSERT INTO sessioni (token, utente, creato, visto, scade, id) SELECT \'doppia\', utente, 1, 1, 1, id FROM sessioni WHERE token = \'impronta1\'')) && sql('vecchio', 'SELECT COUNT(*) AS n FROM sessioni WHERE token = \'doppia\'')[0].n === 0, 'due sessioni non possono avere lo stesso identificativo pubblico');
 
   /* schema.sql si può rieseguire sul database migrato; la migrazione una seconda volta si ferma senza toccare nulla */
-  file('vecchio', 'schema.sql'); file('nuovo', 'schema.sql');
+  file('vecchio', 'prove/schema-0.7.sql'); file('nuovo', 'prove/schema-0.7.sql');
   ok(JSON.stringify(struttura('vecchio')) === JSON.stringify(a) && immagine('vecchio') === datiPrima, 'schema.sql rieseguito non cambia nulla');
   ok(fallisce(() => file('vecchio', 'migrazioni/0.7.sql')) && JSON.stringify(struttura('vecchio')) === JSON.stringify(a) && immagine('vecchio') === datiPrima, 'la migrazione applicata due volte si ferma senza danni');
   { const errori = G2.istruzioni.map((x) => { try { sql('vecchio', x); return 'riuscita'; } catch (e) { return /duplicate column name/.test(String(e.stdout) + String(e.stderr)) ? 'doppia' : 'altro'; } });
@@ -122,6 +125,14 @@ try {
     ok(s0.length === 2 && s0.every((x) => x.id === '') && sql('vecchio', 'SELECT lettura FROM documenti WHERE id = \'w06md\'')[0].lettura === 1 && i0.invii === 0 && i0.da === null && !completo(G3, sql('vecchio', G3.controllo)), 'le righe scritte dalla 0.6 prendono i valori di partenza: sessioni senza identificativo (più d\'una insieme), documenti con la lettura accesa', [s0, i0]);
     script('vecchio', G3.istruzioni); const s1 = sql('vecchio', 'SELECT id FROM sessioni WHERE token IN (\'w06ma\', \'w06mb\')');
     ok(s1.length === 2 && s1[0].id !== s1[1].id && s1.every((x) => x.id.length === 32) && sql('vecchio', 'SELECT da FROM inviti WHERE codice = \'w06mi\'')[0].da === 'w06m' && completo(G3, sql('vecchio', G3.controllo)) && immagine('vecchio') === datiPrima && JSON.stringify(struttura('vecchio')) === JSON.stringify(a), 'ripetuto il gruppo 3, ogni sessione ha il suo identificativo e ogni invito chi lo ha mandato', s1); }
+
+  /* dalla 0.7 alla 0.8: solo tabelle nuove, ripetibile, con lo stesso risultato di schema.sql da zero */
+  { const G8 = leggiGruppi('migrazioni/0.8.sql'), ist = G8.flatMap((G) => G.istruzioni); copia('vecchio', 'otto'); const prima8 = immagine('otto');
+    ok(G8.length === 1 && G8[0].ripetibile && ist.length === 10 && ist.every((x) => /^CREATE (TABLE|(UNIQUE )?INDEX) IF NOT EXISTS /.test(x)) && !completo(G8[0], sql('otto', G8[0].controllo)), '0.8: un solo gruppo, solo tabelle e indici nuovi, e il suo controllo dice che mancano', ist.length);
+    file('otto', 'migrazioni/0.8.sql'); file('da-zero', 'schema.sql'); const s8 = JSON.stringify(struttura('otto'));
+    ok(s8 === JSON.stringify(struttura('da-zero')) && s8 !== forma && completo(G8[0], sql('otto', G8[0].controllo)), '0.8: la struttura è quella di schema.sql da zero, e il controllo dà il risultato atteso', sql('otto', G8[0].controllo));
+    file('otto', 'migrazioni/0.8.sql'); file('otto', 'schema.sql'); ok(JSON.stringify(struttura('otto')) === s8 && immagine('otto') === prima8, '0.8: ripetuta non cambia nulla, e i dati che c\'erano sono intatti');
+    ok(sql('otto', 'INSERT INTO legami (id, tipo, lavagna, oggetto, board, elemento, chi, il) VALUES (\'a\', \'postit\', \'l\', \'o\', \'b\', \'e\', \'u\', \'x\') RETURNING sospeso')[0].sospeso === 0 && fallisce(() => sql('otto', 'INSERT INTO legami (id, tipo, lavagna, oggetto, board, elemento, chi, il) VALUES (\'c\', \'voto\', \'l\', \'o\', \'b\', \'f\', \'u\', \'x\')')), '0.8: un oggetto ha un solo legame'); }
 
   /* 2. a gruppi, come nella procedura: un gruppo, il suo controllo, poi il successivo */
   { copia('base', 'gruppi'); const esiti = [];

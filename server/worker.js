@@ -25,7 +25,11 @@ const CFG = {
      righe di registro per documento e righe lette; documenti per pagina della gestione */
   invitiGiorno: 20, rinvioOre: 24, ospitiMax: 50, registroMax: 500, registroLetto: 200, gestionePagina: 50,
   /* pulizia: righe cancellate al più da ogni istruzione a ogni passaggio; giorni in cui resta il registro di un documento eliminato per sempre dal master */
-  puliziaMax: 5000, tracciaGiorni: 365
+  puliziaMax: 5000, tracciaGiorni: 365,
+  /* collegamenti tra iris e zeno: legami per documento e per chiamata, board interrogate da una sola chiamata (il piano gratuito concede 50 richieste
+     interne), documenti avvisati quando un legame cambia, avvisi di accesso restituiti, richieste di accesso al giorno per persona, ore prima di
+     poter chiedere di nuovo dopo un rifiuto, giorni in cui resta un tentativo o un rifiuto */
+  legamiMax: 1000, legamiChiamata: 200, legamiBoard: 25, legamiAvvisa: 15, avvisiMax: 200, richiesteGiorno: 30, richiediOre: 24, richiesteGiorni: 90
 };
 /* tetti giornalieri delle email (il piano gratuito di Brevo ne concede 300 al giorno). email: tutte; nuove: codici verso indirizzi senza conto;
    note: codici verso indirizzi con un conto (senza tetto proprio); rete: codici chiesti da una stessa rete; inviti e avvisi (di cambio password):
@@ -468,6 +472,35 @@ async function ritira(env, docId, utente, resta, email) {
 /* i documenti a cui l'utente ha accesso, come sottoquery */
 const MIEI = '(SELECT id FROM documenti WHERE proprietario = ?1 UNION SELECT documento FROM membri WHERE utente = ?1)';
 
+/* ---------- legami vivi tra lavagne di iris e board di zeno ----------
+   Un legame unisce una lavagna (o un suo oggetto) a una board (o a un suo elemento). Non apre nessun accesso: chi non può aprire uno dei due
+   documenti continua a non poterlo aprire, e dei legami vede soltanto che esistono, senza il titolo dell'altro documento.
+   Per ogni tipo: se vuole l'oggetto e l'elemento (1 sì, 0 no, 2 facoltativo) e il ruolo minimo sulla lavagna e sulla board per crearlo */
+const TIPI_LEGAME = { postit: [1, 1, 'editor', 'editor'], voto: [1, 1, 'editor', 'editor'], scheda: [1, 2, 'editor', 'lettore'], lavagna: [0, 2, 'lettore', 'editor'], coppia: [0, 0, 'editor', 'editor'] };
+const presenza = (v, regola) => regola === 2 || !!v === !!regola;
+/* i legami che rispettano una condizione, con i due documenti e il ruolo che la persona (?1) ha su ciascuno */
+const legamiDove = (env, uid, cond, ...p) => tutti(env, 'SELECT g.*, l.titolo AS l_titolo, l.eliminato AS l_eliminato, CASE WHEN l.proprietario = ?1 THEN \'admin\' ELSE ml.ruolo END AS l_ruolo, b.titolo AS b_titolo, b.eliminato AS b_eliminato, CASE WHEN b.proprietario = ?1 THEN \'admin\' ELSE mb.ruolo END AS b_ruolo ' +
+  'FROM legami g JOIN documenti l ON l.id = g.lavagna JOIN documenti b ON b.id = g.board LEFT JOIN membri ml ON ml.documento = l.id AND ml.utente = ?1 LEFT JOIN membri mb ON mb.documento = b.id AND mb.utente = ?1 WHERE ' + cond + ' ORDER BY g.il, g.rowid', uid, ...p);
+/* un legame come lo vede una persona: del documento che non può aprire resta solo l'identificativo, con cui può chiedere l'accesso */
+const capo = (id, titolo, ruolo, eliminato) => livello(ruolo) >= 0 ? { id, titolo, ruolo, eliminato: !!eliminato } : { id, titolo: null, ruolo: null, eliminato: false };
+const vistaLegame = (g) => ({ id: g.id, tipo: g.tipo, lavagna: capo(g.lavagna, g.l_titolo, g.l_ruolo, g.l_eliminato), oggetto: g.oggetto, board: capo(g.board, g.b_titolo, g.b_ruolo, g.b_eliminato), elemento: g.elemento, chi: g.chi, il: g.il, sospeso: !!g.sospeso });
+/* un documento da scrivere, della app giusta */
+async function scriveApp(c, docId, app, minimo) { const x = await scrive(c, docId, minimo); if (x.d.app !== app) throw new Err('app', app === 'iris' ? 'Serve una lavagna di iris' : 'Serve una board di zeno'); return x; }
+/* chi ha aperto uno dei documenti viene a sapere che i suoi legami (o le richieste di accesso) sono cambiati. Un avviso che non parte non ferma nulla */
+const avvisaDoc = (c, ids, cosa) => Promise.allSettled(Array.from(new Set(ids)).slice(0, CFG.legamiAvvisa).map((id) => avvisa(c, id, cosa)));
+/* dopo che in una board sono spariti o tornati elementi o gruppi: i loro legami si sospendono o riprendono */
+async function aggiornaSospesi(env, board) {
+  const el = (await tutti(env, 'SELECT DISTINCT elemento FROM legami WHERE board = ? AND elemento <> \'\'', board)).map((r) => r.elemento); if (!el.length) return;
+  await fai(env, 'UPDATE legami SET sospeso = CASE WHEN elemento IN (SELECT value FROM json_each(?2)) THEN 0 ELSE 1 END WHERE board = ?1 AND elemento <> \'\'', board, JSON.stringify(await stanza(env, board).zVivi(el)));
+}
+/* documenti uniti da legami, a gruppi: restituisce per ogni documento il nome del suo gruppo (l'identificativo di uno di loro) */
+function gruppiDi(legami) {
+  const capi = new Map(), radice = (x) => { let r = x; while (capi.has(r) && capi.get(r) !== r) r = capi.get(r); return r; };
+  legami.forEach((g) => { [g.lavagna, g.board].forEach((x) => { if (!capi.has(x)) capi.set(x, x); }); const a = radice(g.lavagna), b = radice(g.board); if (a !== b) capi.set(a, b); });
+  return new Map(Array.from(capi.keys(), (x) => [x, radice(x)]));
+}
+const meno = (a, b) => livello(a) <= livello(b) ? a : b;
+
 const API = {
   /* accesso con la password: un solo errore per conto inesistente, conto senza password e password sbagliata */
   'accesso.entra': async (c, email, chiave, resta) => {
@@ -571,25 +604,28 @@ const API = {
     const docs = await tutti(c.env, 'SELECT d.id, ' + erede + ' AS erede FROM documenti d WHERE d.proprietario = ?', u.id), passano = docs.filter((d) => d.erede).map((d) => d.id);
     /* prima il contenuto dei documenti che spariscono con il conto: se un oggetto non risponde ci si ferma qui, senza avere cancellato nulla a metà */
     if ((await giro(c.env, docs.filter((d) => !d.erede).map((d) => [d.id, { via: 1 }]))).length) throw new Err('riprova', 'Non riesco a eliminare tutti i documenti in questo momento: riprova tra poco');
+    const DA_LI = 15; /* la posizione delle due istruzioni che restituiscono righe: i documenti da cui esce e gli inviti caduti */
     const r = await DB.batch([
       /* i documenti con un altro Admin passano a lui: il passaggio resta a registro, e il nuovo titolare esce dall'elenco dei membri */
       DB.prepare('INSERT INTO registro (documento, il, chi, nome, master, azione, dettaglio) SELECT d.id, ?2, ?1, ?3, 0, \'titolare\', \'Conto del titolare eliminato: il documento passa a \' || COALESCE(NULLIF(p.nome, \'\'), p.email, \'Utente\') FROM documenti d JOIN profili p ON p.id = ' + erede + ' WHERE d.proprietario = ?1').bind(u.id, ora(), chiama(u) === 'Utente' ? '' : chiama(u)),
       DB.prepare('UPDATE documenti AS d SET proprietario = ' + erede + ' WHERE d.proprietario = ?1 AND ' + erede + ' IS NOT NULL').bind(u.id),
       DB.prepare('DELETE FROM membri WHERE documento IN (SELECT value FROM json_each(?1)) AND utente = (SELECT proprietario FROM documenti WHERE id = membri.documento)').bind(JSON.stringify(passano)),
       /* quelli rimasti suoi si cancellano con tutte le loro righe */
-      ...['file', 'membri', 'inviti', 'collegamenti', 'registro'].map((t) => DB.prepare('DELETE FROM ' + t + ' WHERE documento IN ' + MIEI_SOLI).bind(u.id)),
-      DB.prepare('DELETE FROM viste WHERE board IN ' + MIEI_SOLI).bind(u.id), DB.prepare('DELETE FROM documenti WHERE proprietario = ?1').bind(u.id),
+      ...['file', 'membri', 'inviti', 'collegamenti', 'registro', 'avvii', 'nomi_gruppi', 'avvisi_ignorati', 'richieste'].map((t) => DB.prepare('DELETE FROM ' + t + ' WHERE documento IN ' + MIEI_SOLI).bind(u.id)),
+      DB.prepare('DELETE FROM viste WHERE board IN ' + MIEI_SOLI).bind(u.id), DB.prepare('DELETE FROM legami WHERE lavagna IN ' + MIEI_SOLI + ' OR board IN ' + MIEI_SOLI).bind(u.id), DB.prepare('DELETE FROM documenti WHERE proprietario = ?1').bind(u.id),
       /* dai documenti degli altri esce: cadono i link dei suoi inviti, i link creati da lui e gli inviti in attesa mandati da lui */
       DB.prepare('SELECT documento FROM membri WHERE utente = ?').bind(u.id),
       DB.prepare('DELETE FROM inviti WHERE (tipo = \'email\' AND email = ?1) OR (da = ?2 AND usato IS NULL) RETURNING codice, documento').bind(u.email, u.id),
       DB.prepare('DELETE FROM membri WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM contatti WHERE proprietario = ?').bind(u.id),
       DB.prepare('DELETE FROM viste WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(await chiaveTentativi(u.email)),
+      DB.prepare('DELETE FROM nomi_gruppi WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM avvisi_ignorati WHERE utente = ?1 OR persona = ?1').bind(u.id), DB.prepare('DELETE FROM richieste WHERE utente = ?').bind(u.id),
       DB.prepare('DELETE FROM codici WHERE email = ?').bind(await chiaveCodice(c, u.email)), DB.prepare('DELETE FROM profili WHERE id = ?').bind(u.id)
     ]);
     await chiudi(c.env, 'utente = ?1', u.id);
     /* chi è collegato ai documenti toccati lo viene a sapere; gli ospiti che leggevano dai link caduti vengono scollegati */
-    const perDoc = new Map(r[10].results.map((m) => [m.documento, { ruoli: 1, tab: c.tab }]).concat(passano.map((id) => [id, { ruoli: 1, tab: c.tab }])));
-    r[11].results.forEach((x) => { const k = perDoc.get(x.documento) || { ruoli: 1, tab: c.tab }; k.fuori = (k.fuori || []).concat(x.codice); perDoc.set(x.documento, k); });
+    const [usciti, caduti] = r.slice(DA_LI, DA_LI + 2);
+    const perDoc = new Map(usciti.results.map((m) => [m.documento, { ruoli: 1, tab: c.tab }]).concat(passano.map((id) => [id, { ruoli: 1, tab: c.tab }])));
+    caduti.results.forEach((x) => { const k = perDoc.get(x.documento) || { ruoli: 1, tab: c.tab }; k.fuori = (k.fuori || []).concat(x.codice); perDoc.set(x.documento, k); });
     await giro(c.env, Array.from(perDoc));
   },
   /* si vedono per intero solo le persone con cui si condivide un documento e i contatti in rubrica;
@@ -642,13 +678,17 @@ const API = {
   },
   /* l'ospite che ha solo il codice del suo link non conosce l'identificativo: senza identificativo riceve il documento del suo codice (e solo quello) */
   'documenti.apri': async (c, id) => (!c.token && c.lettura && (id === null || id === '') ? await ospite(c) : await legge(c, stringa(id))).d,
-  'documenti.crea': async (c, app, titolo) => {
+  /* avvio (facoltativo): il template o il modello con cui il documento parte. Lo applica l'app a cui appartiene, alla prima apertura */
+  'documenti.crea': async (c, app, titolo, avvio) => {
     const u = await devoEssere(c); if (!ha(APP, app)) throw new Err('app', 'App sconosciuta');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM documenti WHERE proprietario = ?', u.id)).n >= CFG.docMax) throw new Err('limite', 'Hai raggiunto il numero massimo di documenti');
     const d = { id: uid(), app, titolo: testo(titolo, 200) || 'Senza titolo', descrizione: '', proprietario: u.id, creato: ora(), modificato: ora(), eliminato: null };
     await fai(c.env, 'INSERT INTO documenti (id, app, titolo, descrizione, proprietario, creato, modificato, eliminato) VALUES (?, ?, ?, \'\', ?, ?, ?, NULL)', d.id, d.app, d.titolo, d.proprietario, d.creato, d.modificato);
+    if (/^[A-Za-z0-9_-]{1,40}(\/[A-Za-z0-9_-]{1,40})?$/.test(avvio)) await fai(c.env, 'INSERT OR REPLACE INTO avvii (documento, v) VALUES (?, ?)', d.id, avvio);
     return Object.assign(d, { lettura: true, ruolo: 'admin', titolare: true });
   },
+  /* il contenuto con cui il documento deve partire, una volta sola: chi lo riceve lo scrive. Nulla se non ce n'è (o se è già stato preso) */
+  'documenti.avvio': async (c, id) => { const { d } = await scrive(c, id, 'editor'), r = await uno(c.env, 'DELETE FROM avvii WHERE documento = ? RETURNING v', d.id); return r ? r.v : null; },
   'documenti.rinomina': async (c, id, titolo) => { const { d } = await scrive(c, id, 'editor'); await fai(c.env, 'UPDATE documenti SET titolo = ?, modificato = ? WHERE id = ?', testo(titolo, 200) || d.titolo, ora(), d.id); await avvisa(c, d.id, 'documenti'); },
   'documenti.descrivi': async (c, id, t) => { const { d } = await scrive(c, id, 'editor'); await fai(c.env, 'UPDATE documenti SET descrizione = ?, modificato = ? WHERE id = ?', testo(t, 2000), ora(), d.id); await avvisa(c, d.id, 'documenti'); },
   'documenti.tocca': async (c, id) => { const { d } = await serve(c, id, 'editor'); if (!d.eliminato) await tocca(c, d.id); },
@@ -919,6 +959,8 @@ const API = {
     if (!ops || ops.length > CFG.opsMax) throw new Err('ops', 'Operazioni non valide');
     const x = await stanza(c.env, d.id).zApplica(u.id, r, ops, c.tab);
     if (x.applicate) await tocca(c, d.id);
+    /* un elemento (o un gruppo) eliminato o ripristinato sospende o riprende i suoi legami: se non riesce ora, lo sistema la prossima lettura */
+    if (x.applicate && ops.some((o) => o && o.t === 'agg' && (o.tab === 'elementi' || o.tab === 'gruppi') && o.dati && typeof o.dati === 'object' && ha(o.dati, 'eliminato'))) { try { await aggiornaSospesi(c.env, d.id); } catch (e) { console.error('sospesi', e && e.name); } }
     return x.esito;
   },
   'zeno.mie': async (c) => {
@@ -929,6 +971,12 @@ const API = {
   },
   'zeno.avanzamento': async (c, id) => { const { d } = await legge(c, id); return stanza(c.env, d.id).zAvanzamento(); },
   'zeno.importa': async (c, id, b) => { const { d } = await scrive(c, id, 'admin'); esito(await stanza(c.env, d.id).zImporta(b, c.tab)); await tocca(c, d.id); },
+  /* ciò che serve a mostrare da fuori una board e alcuni suoi elementi (post-it collegati, schede vive), senza caricarla tutta. Senza elenco: solo la
+     board. oggi è la data di chi chiede, per i ritardi. Un elemento che non c'è più vale null */
+  'zeno.schede': async (c, id, elementi, oggi) => {
+    const { d, r } = await serve(c, id, 'lettore'); if (d.app !== 'zeno') throw new Err('app', 'Serve una board di zeno');
+    return Object.assign({ id: d.id, titolo: d.titolo, ruolo: r, eliminato: !!d.eliminato }, await stanza(c.env, d.id).zSchede((elementi || []).filter(chiave).slice(0, CFG.legamiMax), /^\d{4}-\d{2}-\d{2}$/.test(oggi) ? oggi : ora().slice(0, 10)));
+  },
   /* le viste salvate tornano nell'ordine in cui sono state salvate, come nell'adattatore locale: una vista salvata di nuovo va in fondo */
   'zeno.viste': async (c, boardId) => { const u = await devoEssere(c); return (await tutti(c.env, 'SELECT v FROM viste WHERE utente = ? AND board = ? ORDER BY rowid', u.id, boardId)).map((r) => JSON.parse(r.v)); },
   'zeno.salvaVista': async (c, v) => {
@@ -945,7 +993,119 @@ const API = {
   'iris.leggiVersione': async (c, id, vid) => { const { d } = await serve(c, id, 'lettore'); return stanza(c.env, d.id).irisLeggiVersione(vid); },
   'iris.commenti': async (c, id) => { const { d } = await serve(c, id, 'lettore'); return stanza(c.env, d.id).irisCommenti(); },
   'iris.commenta': async (c, id, oggetto, t) => { const { u, d } = await scrive(c, id, 'lettore'); return esito(await stanza(c.env, d.id).irisCommenta(u.id, oggetto, testo(t, 5000), c.tab)); },
-  'iris.aggiornaCommento': async (c, id, cid, dati) => { const { u, r, d } = await scrive(c, id, 'lettore'); esito(await stanza(c.env, d.id).irisAggiornaCommento(u.id, r, cid, dati, c.tab)); }
+  'iris.aggiornaCommento': async (c, id, cid, dati) => { const { u, r, d } = await scrive(c, id, 'lettore'); esito(await stanza(c.env, d.id).irisAggiornaCommento(u.id, r, cid, dati, c.tab)); },
+
+  /* crea dei legami, tutti dello stesso tipo e tra gli stessi due documenti. coppie: [{ oggetto, elemento }]. Restituisce i legami creati */
+  'legami.crea': async (c, tipo, lavagna, board, coppie) => {
+    const T = ha(TIPI_LEGAME, tipo) ? TIPI_LEGAME[tipo] : null; if (!T) throw new Err('legame', 'Tipo di collegamento non valido');
+    const l = await scriveApp(c, lavagna, 'iris', T[2]), b = await scriveApp(c, board, 'zeno', T[3]);
+    const lista = (coppie && coppie.length ? coppie : [{}]).map((x) => ({ id: uid(), oggetto: stringa(x && x.oggetto), elemento: stringa(x && x.elemento) }));
+    if (lista.length > CFG.legamiChiamata || (!T[0] && lista.length > 1) || lista.some((x) => (x.oggetto && !/^[^\s\u0000-\u001f]{1,200}$/.test(x.oggetto)) || (x.elemento && !chiave(x.elemento)) || !presenza(x.oggetto, T[0]) || !presenza(x.elemento, T[1]))) throw new Err('legame', 'Collegamento non valido');
+    const el = Array.from(new Set(lista.map((x) => x.elemento).filter(Boolean)));
+    if (el.length && (await stanza(c.env, b.d.id).zVivi(el)).length !== el.length) throw new Err('assente', 'L\'elemento non è più nella board');
+    if ((await uno(c.env, 'SELECT MAX((SELECT COUNT(*) FROM legami WHERE lavagna = ?1), (SELECT COUNT(*) FROM legami WHERE board = ?2)) AS n', l.d.id, b.d.id)).n + lista.length > CFG.legamiMax) throw new Err('limite', 'Troppi collegamenti su questo documento');
+    const x = await tutti(c.env, 'INSERT OR IGNORE INTO legami (id, tipo, lavagna, oggetto, board, elemento, chi, il) SELECT json_extract(value, \'$.id\'), ?2, ?3, json_extract(value, \'$.oggetto\'), ?4, json_extract(value, \'$.elemento\'), ?5, ?6 FROM json_each(?1) RETURNING id', JSON.stringify(lista), tipo, l.d.id, b.d.id, l.u.id, ora());
+    if (!x.length) throw new Err('esiste', tipo === 'lavagna' ? 'C\'è già una lavagna collegata' : 'È già collegato');
+    await avvisaDoc(c, [l.d.id, b.d.id], 'legami');
+    return (await legamiDove(c.env, l.u.id, 'g.id IN (SELECT value FROM json_each(?2))', JSON.stringify(x.map((r) => r.id)))).map(vistaLegame);
+  },
+  /* toglie dei legami: basta poter modificare uno dei due documenti. Quelli che la persona non può toccare restano dove sono */
+  'legami.togli': async (c, ids) => {
+    const u = await devoEssere(c), r = (await legamiDove(c.env, u.id, 'g.id IN (SELECT value FROM json_each(?2))', JSON.stringify((ids || []).filter(chiave).slice(0, CFG.legamiMax)))).filter((g) => (livello(g.l_ruolo) >= 1 && !g.l_eliminato) || (livello(g.b_ruolo) >= 1 && !g.b_eliminato));
+    if (r.length) { await fai(c.env, 'DELETE FROM legami WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(r.map((g) => g.id))); await avvisaDoc(c, r.flatMap((g) => [g.lavagna, g.board]), 'legami'); }
+    return { tolti: r.map((g) => g.id) };
+  },
+  /* i legami di un documento, anche quelli con un documento che la persona non può aprire (di cui non si dice il titolo) */
+  'legami.documento': async (c, docId) => { const { u, d } = await serve(c, docId, 'lettore'); return (await legamiDove(c.env, u.id, 'g.lavagna = ?2 OR g.board = ?2', d.id)).map(vistaLegame); },
+  /* i legami vivi della persona: solo quelli di cui può aprire entrambi i documenti. Con i nomi che ha dato ai suoi gruppi */
+  'legami.tutti': async (c) => {
+    const u = await devoEssere(c), l = await legamiDove(c.env, u.id, 'g.sospeso = 0 AND l.eliminato IS NULL AND b.eliminato IS NULL AND l_ruolo IS NOT NULL AND b_ruolo IS NOT NULL');
+    return { legami: l.map(vistaLegame), nomi: await tutti(c.env, 'SELECT documento, nome FROM nomi_gruppi WHERE utente = ? ORDER BY il DESC, documento', u.id) };
+  },
+  /* il nome che la persona dà a un gruppo, legato a uno dei suoi documenti. Un nome vuoto torna a quello di partenza */
+  'legami.nome': async (c, docId, nome) => {
+    const { u, d } = await serve(c, docId, 'lettore'); nome = testo(nome, 80);
+    if (nome) await fai(c.env, 'INSERT INTO nomi_gruppi (utente, documento, nome, il) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(utente, documento) DO UPDATE SET nome = ?3, il = ?4', u.id, d.id, nome, ora()); else await fai(c.env, 'DELETE FROM nomi_gruppi WHERE utente = ? AND documento = ?', u.id, d.id);
+  },
+
+  /* accesso intelligente: nessun accesso si allarga da solo. Gli avvisi dicono chi, tra le persone dei documenti collegati, non può aprirne un altro
+     dello stesso gruppo. "serve": la persona è assegnata a qualcosa che non può aprire, o ci ha provato; "facoltativo": è solo in un documento collegato.
+     Li vede chi può aprire entrambi i documenti e invitare su quello mancante. Con un documento: solo gli avvisi del suo gruppo */
+  'accessi.avvisi': async (c, docId) => {
+    const u = await devoEssere(c); if (docId) await serve(c, docId, 'lettore');
+    let l = await legamiDove(c.env, u.id, 'g.sospeso = 0 AND l.eliminato IS NULL AND b.eliminato IS NULL AND l_ruolo IS NOT NULL AND b_ruolo IS NOT NULL'); if (!l.length) return [];
+    const gruppo = gruppiDi(l); if (docId) { if (!gruppo.has(docId)) return []; l = l.filter((g) => gruppo.get(g.lavagna) === gruppo.get(docId)); }
+    const docs = new Map(), vicini = new Map(); /* documento -> { titolo, app, ruolo mio, gruppo }; documento -> documenti a cui è unito da un legame */
+    l.forEach((g) => {
+      docs.set(g.lavagna, { id: g.lavagna, app: 'iris', titolo: g.l_titolo, mio: g.l_ruolo, gruppo: gruppo.get(g.lavagna) }); docs.set(g.board, { id: g.board, app: 'zeno', titolo: g.b_titolo, mio: g.b_ruolo, gruppo: gruppo.get(g.board) });
+      [[g.lavagna, g.board], [g.board, g.lavagna]].forEach(([a, b]) => { if (!vicini.has(a)) vicini.set(a, new Set()); vicini.get(a).add(b); });
+    });
+    const ids = JSON.stringify(Array.from(docs.keys())), DB = c.env.DB, SUI = ' IN (SELECT value FROM json_each(?1))';
+    const [prop, mem, prove, ign] = (await DB.batch([DB.prepare('SELECT id AS documento, proprietario AS utente FROM documenti WHERE id' + SUI).bind(ids), DB.prepare('SELECT documento, utente, ruolo FROM membri WHERE documento' + SUI).bind(ids),
+      DB.prepare('SELECT documento, utente FROM richieste WHERE stato = \'tentativo\' AND documento' + SUI).bind(ids), DB.prepare('SELECT documento, persona, tipo FROM avvisi_ignorati WHERE utente = ?').bind(u.id)])).map((x) => x.results);
+    const dentro = new Map(); const metti = (doc, chi, ruolo) => { if (!dentro.has(chi)) dentro.set(chi, new Map()); dentro.get(chi).set(doc, ruolo); };
+    mem.forEach((m) => { if (livello(m.ruolo) >= 0) metti(m.documento, m.utente, m.ruolo); }); prop.forEach((d) => metti(d.documento, d.utente, 'admin'));
+    const ruolo = (chi, doc) => (dentro.get(chi) || new Map()).get(doc), out = new Map(), posso = (doc) => livello(docs.get(doc).mio) >= livello('editor');
+    /* da: il documento di partenza, da cui viene il ruolo proposto (al massimo Editor) */
+    const avviso = (tipo, chi, doc, da, perche) => { const k = chi + '|' + doc; if (chi === u.id || out.has(k) || ruolo(chi, doc) || !posso(doc)) return; out.set(k, { tipo, persona: chi, documento: doc, da, ruolo: meno(ruolo(chi, da) || 'lettore', 'editor'), perche }); };
+    /* chi è assegnato agli elementi collegati lo sa la board */
+    const perBoard = new Map(); l.forEach((g) => { if (g.elemento && g.tipo !== 'scheda') { if (!perBoard.has(g.board)) perBoard.set(g.board, []); perBoard.get(g.board).push(g); } });
+    await Promise.allSettled(Array.from(perBoard).slice(0, CFG.legamiBoard).map(async ([board, lista]) => {
+      const own = await stanza(c.env, board).zOwner(lista.map((g) => g.elemento));
+      lista.forEach((g) => { const o = own[g.elemento]; if (o) o.owner.forEach((chi) => { if (g.tipo === 'lavagna') avviso('serve', chi, g.lavagna, board, 'È owner di "' + testo(o.nome, 80) + '", che ha questa lavagna collegata'); else avviso('serve', chi, board, g.lavagna, 'È owner di "' + testo(o.nome, 80) + '", che è in questa board'); }); });
+    }));
+    const partenza = (chi, doc) => Array.from(vicini.get(doc) || []).filter((x) => ruolo(chi, x)).sort((a, b) => livello(ruolo(chi, b)) - livello(ruolo(chi, a)))[0];
+    prove.forEach((x) => { const da = partenza(x.utente, x.documento); if (da) avviso('serve', x.utente, x.documento, da, 'Ha provato a modificare un post-it collegato a questa board'); });
+    for (const chi of dentro.keys()) for (const d of docs.values()) {
+      if (ruolo(chi, d.id)) continue; let da = partenza(chi, d.id); const vicino = !!da; if (!da) da = Array.from(dentro.get(chi).keys()).find((x) => docs.get(x).gruppo === d.gruppo); if (!da) continue;
+      avviso('facoltativo', chi, d.id, da, 'È in "' + testo(docs.get(da).titolo, 80) + '"' + (vicino ? ', che è collegata a questo documento' : ', dello stesso gruppo'));
+    }
+    const no = new Set(ign.map((x) => x.persona + '|' + x.documento + '|' + x.tipo)), lista = Array.from(out.values()).filter((a) => !no.has(a.persona + '|' + a.documento + '|' + a.tipo)).sort((a, b) => (a.tipo === 'serve' ? 0 : 1) - (b.tipo === 'serve' ? 0 : 1)).slice(0, CFG.avvisiMax);
+    const chi = new Map((lista.length ? await tutti(c.env, 'SELECT id, nome, avatar FROM profili WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(lista.map((a) => a.persona))) : []).map((p) => [p.id, p]));
+    const breve = (id) => { const d = docs.get(id); return { id, app: d.app, titolo: d.titolo }; };
+    return lista.filter((a) => chi.has(a.persona)).map((a) => ({ tipo: a.tipo, persona: { id: a.persona, nome: chi.get(a.persona).nome || 'Utente', avatar: chi.get(a.persona).avatar || null }, documento: breve(a.documento), da: breve(a.da), ruolo: a.ruolo, perche: a.perche }));
+  },
+  'accessi.ignora': async (c, docId, persona, tipo) => { const { u, d } = await serve(c, docId, 'lettore'); if (!['serve', 'facoltativo'].includes(tipo) || !persona) throw new Err('avviso', 'Avviso non valido'); await fai(c.env, 'INSERT OR IGNORE INTO avvisi_ignorati (utente, documento, persona, tipo) VALUES (?, ?, ?, ?)', u.id, d.id, testo(persona, 64), tipo); },
+  /* invita una persona di cui non si conosce l'indirizzo: solo chi sta in un documento collegato a questo che si può aprire. Valgono tutte le regole degli inviti */
+  'accessi.invita': async (c, docId, persona, ruolo) => {
+    const { u, d } = await serve(c, docId, 'editor');
+    const p = await uno(c.env, 'SELECT p.email FROM profili p WHERE p.id = ?2 AND EXISTS (SELECT 1 FROM legami g JOIN documenti x ON x.id = CASE WHEN g.lavagna = ?3 THEN g.board ELSE g.lavagna END WHERE (g.lavagna = ?3 OR g.board = ?3) AND x.id IN ' + MIEI + ')' +
+      ' AND EXISTS (SELECT 1 FROM documenti x WHERE x.id IN ' + MIEI + ' AND (x.proprietario = p.id OR EXISTS (SELECT 1 FROM membri m WHERE m.documento = x.id AND m.utente = p.id)))', u.id, persona, d.id);
+    if (!p) throw new Err('assente', 'Questa persona non è in un documento collegato');
+    const x = await API['condivisione.invita'](c, d.id, p.email, ruolo); await fai(c.env, 'DELETE FROM richieste WHERE documento = ? AND utente = ?', d.id, persona); return { diretto: x.diretto, inviata: x.inviata };
+  },
+  /* chi incontra un documento che non può aprire chiede l'accesso: lo vedono i suoi Admin, dentro l'app. La risposta non dice nulla del documento */
+  'accessi.chiedi': async (c, docId) => {
+    const u = await devoEssere(c), d = await rigaDoc(c, docId, u.id); if (!d || d.eliminato) throw new Err('assente', 'Il documento non c\'è più');
+    if (d.proprietario === u.id || livello(d.m_ruolo) >= 0) throw new Err('esiste', 'Hai già accesso a questo documento');
+    const r = await uno(c.env, 'SELECT stato, il FROM richieste WHERE documento = ? AND utente = ?', d.id, u.id); if (r && r.stato === 'chiesta') return { chiesta: true, il: r.il };
+    const resta = r && r.stato === 'rifiutata' ? Date.parse(r.il) + CFG.richiediOre * 3600000 - Date.now() : 0; if (resta > 0) throw new Err('attesa', 'Hai già chiesto l\'accesso da poco: puoi chiederlo di nuovo tra ' + Math.ceil(resta / 3600000) + ' ore', { attesa: Math.ceil(resta / 1000) });
+    if ((await conta(c.env, oggi(c, 'chiede|' + u.id))).n > CFG.richiesteGiorno) throw new Err('limite', 'Hai raggiunto il numero di richieste di oggi: riprova domani');
+    const il = ora(); await fai(c.env, 'INSERT INTO richieste (documento, utente, stato, il) VALUES (?1, ?2, \'chiesta\', ?3) ON CONFLICT(documento, utente) DO UPDATE SET stato = \'chiesta\', il = ?3', d.id, u.id, il);
+    await avvisaDoc(c, [d.id], 'richieste'); return { chiesta: true, il };
+  },
+  /* la persona ha provato a modificare un post-it collegato a una board che non può aprire: diventa un avviso "serve" per chi può invitarla */
+  'accessi.segna': async (c, board) => {
+    const u = await devoEssere(c), x = await uno(c.env, 'SELECT 1 AS x FROM legami WHERE board = ?2 AND lavagna IN ' + MIEI + ' AND board NOT IN ' + MIEI + ' LIMIT 1', u.id, board);
+    if (x) await fai(c.env, 'INSERT OR IGNORE INTO richieste (documento, utente, stato, il) VALUES (?, ?, \'tentativo\', ?)', board, u.id, ora());
+  },
+  /* le richieste di accesso in attesa sui documenti di cui la persona è Admin (o su uno solo) */
+  'accessi.richieste': async (c, docId) => {
+    const u = await devoEssere(c);
+    return (await tutti(c.env, 'SELECT r.documento, r.il, d.titolo, d.app, p.id, p.nome, p.email, p.avatar FROM richieste r JOIN documenti d ON d.id = r.documento JOIN profili p ON p.id = r.utente WHERE r.stato = \'chiesta\' AND d.eliminato IS NULL AND (?2 = \'\' OR d.id = ?2) AND (d.proprietario = ?1 OR EXISTS (SELECT 1 FROM membri m WHERE m.documento = d.id AND m.utente = ?1 AND m.ruolo = \'admin\'))' +
+      ' AND d.proprietario <> p.id AND NOT EXISTS (SELECT 1 FROM membri m WHERE m.documento = d.id AND m.utente = p.id) ORDER BY r.il, r.rowid LIMIT 100', u.id, docId)).map((r) => ({ documento: { id: r.documento, app: r.app, titolo: r.titolo }, persona: { id: r.id, nome: r.nome || r.email, email: r.email, avatar: r.avatar || null }, il: r.il }));
+  },
+  /* risposta di un Admin: con un ruolo la persona entra nel documento, senza ruolo la richiesta sparisce (e non si può ripetere per un giorno) */
+  'accessi.rispondi': async (c, docId, persona, ruolo) => {
+    const { u, r, d, veste } = await gestisce(c, docId, 'admin'); if (ruolo && !RUOLI_LINK.includes(ruolo)) throw new Err('ruolo', 'Una richiesta si accetta come Editor o come Lettore');
+    if (d.eliminato) throw new Err('cestino', 'Il documento è nel cestino: ripristinalo per invitare');
+    const x = await uno(c.env, ruolo ? 'DELETE FROM richieste WHERE documento = ?1 AND utente = ?2 AND stato = \'chiesta\' RETURNING utente' : 'UPDATE richieste SET stato = \'rifiutata\', il = ?3 WHERE documento = ?1 AND utente = ?2 AND stato = \'chiesta\' RETURNING utente', ...[d.id, persona].concat(ruolo ? [] : [ora()])); if (!x) throw new Err('assente', 'La richiesta non c\'è più');
+    if (ruolo) {
+      const p = await uno(c.env, 'SELECT nome, email FROM profili WHERE id = ?', persona); if (!p) throw new Err('assente', 'Questa persona non c\'è più');
+      await mettiMembro(c.env, d.id, persona, ruolo).run(); await annota(c.env, d.id, u, veste, 'invita', 'Richiesta di accesso di ' + chiama(p) + ' accettata, come ' + NOME_RUOLO[ruolo]); await ruoliCambiati(c, d.id);
+    }
+    await avvisaDoc(c, [d.id], 'richieste');
+  }
 };
 
 /* cancella un documento per sempre: contenuto nell'oggetto (che chiude chi è collegato, ospiti compresi), poi le righe nel database.
@@ -954,10 +1114,13 @@ const API = {
 async function distruggi(env, d, traccia) {
   const DB = env.DB, t = traccia ? await uno(env, 'SELECT nome, email FROM profili WHERE id = ?', d.proprietario) : null;
   await stanza(env, d.id).distruggi();
-  await DB.batch(['file', 'membri', 'inviti', 'collegamenti'].concat(traccia ? [] : ['registro']).map((x) => DB.prepare('DELETE FROM ' + x + ' WHERE documento = ?').bind(d.id)).concat(
-    [DB.prepare('DELETE FROM viste WHERE board = ?').bind(d.id), DB.prepare('DELETE FROM documenti WHERE id = ?').bind(d.id)],
+  /* chi ha aperto un documento collegato viene a sapere che il legame è caduto */
+  const uniti = (await tutti(env, 'SELECT DISTINCT CASE WHEN lavagna = ?1 THEN board ELSE lavagna END AS x FROM legami WHERE lavagna = ?1 OR board = ?1 LIMIT ' + CFG.legamiAvvisa, d.id)).map((r) => r.x);
+  await DB.batch(['file', 'membri', 'inviti', 'collegamenti', 'avvii', 'nomi_gruppi', 'avvisi_ignorati', 'richieste'].concat(traccia ? [] : ['registro']).map((x) => DB.prepare('DELETE FROM ' + x + ' WHERE documento = ?').bind(d.id)).concat(
+    [DB.prepare('DELETE FROM viste WHERE board = ?').bind(d.id), DB.prepare('DELETE FROM legami WHERE lavagna = ?1 OR board = ?1').bind(d.id), DB.prepare('DELETE FROM documenti WHERE id = ?').bind(d.id)],
     traccia ? [rigaRegistro(env, d.id, traccia, 1, 'elimina', 'Documento "' + testo(d.titolo, 120) + '" eliminato per sempre. Titolare: ' + (t ? [t.nome, t.email].filter(Boolean).join(', ') : 'conto non più presente')),
       DB.prepare('INSERT INTO eliminati (documento, titolo, app, il) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(documento) DO UPDATE SET titolo = ?2, il = ?4').bind(d.id, d.titolo, d.app, ora())] : []));
+  await Promise.allSettled(uniti.map((id) => stanza(env, id).avvisa({ t: 'dati', cosa: 'legami' })));
 }
 
 /* pulizia regolare, a ogni ora (triggers in wrangler.jsonc): toglie ciò che è scaduto e non serve più. Un solo gruppo di istruzioni, ciascuna
@@ -965,7 +1128,8 @@ async function distruggi(env, d, traccia) {
    Nell'ordine: sessioni scadute; lasciapassare scaduti; connessioni annotate per sessioni che non ci sono più; codici di accesso scaduti da più
    di un'ora (è la finestra del loro conto orario; qui spariscono anche le righe lasciate dal Worker della 0.6, che portavano l'indirizzo);
    errori di password più vecchi di un giorno; contatori dei giorni passati (e quelli della 0.6, che cominciano con una lettera); invii degli
-   inviti più vecchi di 24 ore; registro e titolo dei documenti eliminati dal master da più di un anno.
+   inviti più vecchi di 24 ore; registro e titolo dei documenti eliminati dal master da più di un anno;
+   richieste di accesso di chi intanto è entrato, e i tentativi e i rifiuti più vecchi di 90 giorni.
    Il registro dei documenti vivi si accorcia da solo a ogni riga nuova (annota) */
 async function pulizia(env) {
   const DB = env.DB, adesso = Date.now(), L = ' LIMIT ' + CFG.puliziaMax, vecchi = new Date(adesso - CFG.tracciaGiorni * 86400000).toISOString();
@@ -978,7 +1142,8 @@ async function pulizia(env) {
     DB.prepare('DELETE FROM contatori WHERE chiave < ?1 OR chiave >= \'a\'' + L).bind(ora().slice(0, 10)),
     DB.prepare('DELETE FROM inviti_spediti WHERE il < ?' + L).bind(adesso - CFG.rinvioOre * 3600000),
     DB.prepare('DELETE FROM registro WHERE documento IN (SELECT documento FROM eliminati WHERE il < ?)' + L).bind(vecchi),
-    DB.prepare('DELETE FROM eliminati WHERE il < ? AND documento NOT IN (SELECT documento FROM registro)' + L).bind(vecchi)
+    DB.prepare('DELETE FROM eliminati WHERE il < ? AND documento NOT IN (SELECT documento FROM registro)' + L).bind(vecchi),
+    DB.prepare('DELETE FROM richieste WHERE (stato <> \'chiesta\' AND il < ?) OR EXISTS (SELECT 1 FROM membri m WHERE m.documento = richieste.documento AND m.utente = richieste.utente)' + L).bind(new Date(adesso - CFG.richiesteGiorni * 86400000).toISOString())
   ]);
   return r.map((x) => x.meta.changes);
 }
@@ -1015,12 +1180,14 @@ const FORMA = {
     'accesso.entra': 'ttx', 'accesso.impostaPassword': 'tt', 'accesso.inviaCodice': 't', 'accesso.verificaCodice': 'tttx', 'accesso.verificaLink': 'tx', 'accesso.utente': '', 'accesso.esci': '',
     'accesso.esciOvunque': '', 'accesso.sessioni': '', 'accesso.chiudiSessione': 't', 'accesso.esciAltri': '', 'accesso.lasciapassare': 't', 'accesso.usaLasciapassare': 't',
     'profilo.salva': 'o', 'profilo.elimina': 't', 'profilo.leggi': 'l', 'rubrica.elenca': '', 'rubrica.aggiungi': 'o', 'rubrica.rimuovi': 't',
-    'documenti.elenca': 't', 'documenti.apri': 'x', 'documenti.crea': 'tt', 'documenti.rinomina': 'tt', 'documenti.descrivi': 'tt', 'documenti.tocca': 't', 'documenti.elimina': 't', 'documenti.ripristina': 't', 'documenti.distruggi': 't',
+    'documenti.elenca': 't', 'documenti.apri': 'x', 'documenti.crea': 'ttt', 'documenti.avvio': 't', 'documenti.rinomina': 'tt', 'documenti.descrivi': 'tt', 'documenti.tocca': 't', 'documenti.elimina': 't', 'documenti.ripristina': 't', 'documenti.distruggi': 't',
     'condivisione.membri': 't', 'condivisione.invita': 'ttt', 'condivisione.rinvia': 'ttx', 'condivisione.cambiaRuolo': 'ttt', 'condivisione.cedi': 'tt', 'condivisione.rimuovi': 'ttx', 'condivisione.esci': 't',
     'condivisione.creaLink': 'ttn', 'condivisione.links': 't', 'condivisione.revocaLink': 'tt', 'condivisione.usaLink': 't', 'condivisione.lettura': 'tb', 'condivisione.linkLettura': 'tx', 'condivisione.registro': 't',
     'invito.leggi': 't', 'invito.codice': 't', 'invito.entra': 'tttx', 'master.documenti': 'tn', 'master.registro': 't',
     'file.carica': 'tttt', 'file.url': 't', 'file.elimina': 't',
-    'zeno.carica': 't', 'zeno.applica': 'tl', 'zeno.mie': '', 'zeno.avanzamento': 't', 'zeno.importa': 'to', 'zeno.viste': 't', 'zeno.salvaVista': 'o', 'zeno.eliminaVista': 't',
+    'zeno.carica': 't', 'zeno.applica': 'tl', 'zeno.mie': '', 'zeno.avanzamento': 't', 'zeno.importa': 'to', 'zeno.schede': 'tlt', 'zeno.viste': 't', 'zeno.salvaVista': 'o', 'zeno.eliminaVista': 't',
+    'legami.crea': 'tttl', 'legami.togli': 'l', 'legami.documento': 't', 'legami.tutti': '', 'legami.nome': 'tt',
+    'accessi.avvisi': 't', 'accessi.ignora': 'ttt', 'accessi.invita': 'ttt', 'accessi.chiedi': 't', 'accessi.segna': 't', 'accessi.richieste': 't', 'accessi.rispondi': 'ttt',
     'iris.versioni': 't', 'iris.salvaVersione': 'txtb', 'iris.leggiVersione': 'tt', 'iris.commenti': 't', 'iris.commenta': 'txt', 'iris.aggiornaCommento': 'tto'
 };
 const ingresso = (f, a) => Array.from(FORMA[f] || '', (t, i) => TIPI[t](Array.isArray(a) ? a[i] : undefined));
@@ -1267,6 +1434,28 @@ export class Documento extends DurableObject {
     return {};
   }
   zAvanzamento() { const c = calcola(this.board()); return { board: c.board, gruppi: c.gruppi, elementi: c.elementi }; }
+  /* tra gli elementi indicati, quelli che ci sono ancora (non eliminati, né loro né il gruppo né il padre) */
+  zVivi(ids) { const el = calcola(this.board()).elementi; return ids.filter((id) => ha(el, id)); }
+  /* chi è assegnato agli elementi indicati, in qualunque colonna di tipo persona */
+  zOwner(ids) {
+    const b = this.board(), el = calcola(b).elementi, pers = Object.values(b.colonne).filter((c) => c && c.tipo === 'persona' && !c.eliminato).map((c) => c.id), out = {};
+    ids.forEach((id) => { if (ha(el, id)) out[id] = { nome: stringa(b.elementi[id].nome), owner: Array.from(new Set(pers.flatMap((c) => { const v = (b.celle[id + '|' + c] || {}).v; return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; }))).slice(0, 20) }; });
+    return out;
+  }
+  /* la board e alcuni suoi elementi in breve, per chi li mostra da fuori: stato, owner, scadenza (la prima data che ha un valore, o la fine del periodo),
+     avanzamento e sotto-elementi. La regola del ritardo è quella dell'app: una data passata o un periodo finito su un elemento non completato */
+  zSchede(ids, oggi) {
+    const b = this.board(), calc = calcola(b), col = (t) => ordina(Object.values(b.colonne).filter((c) => c && !c.eliminato && t.includes(c.tipo))), st = calc.colonnaStato && ha(b.colonne, calc.colonnaStato) ? b.colonne[calc.colonnaStato] : null;
+    const pers = col(['persona']), date = col(['data', 'timeline']), cella = (e, c) => (b.celle[e + '|' + c.id] || {}).v, giorno = (v) => { const x = v && typeof v === 'object' ? v.a || v.da : v; return typeof x === 'string' && /^\d{4}-\d{2}-\d{2}/.test(x) ? x.slice(0, 10) : null; };
+    const tardi = (id) => calc.elementi[id] !== 100 && date.some((c) => { const g = giorno(cella(id, c)); return !!g && g < oggi; }), figli = new Map(), vivi = Object.keys(calc.elementi);
+    vivi.forEach((id) => { const p = b.elementi[id].padre; if (p) figli.set(p, (figli.get(p) || []).concat(id)); });
+    const scheda = (id) => {
+      const e = b.elementi[id], f = figli.get(id) || [], o = st ? opzioni(st).find((x) => x.id === cella(id, st)) : null, dc = date.find((c) => giorno(cella(id, c))), pc = pers.find((c) => { const v = cella(id, c); return Array.isArray(v) && v.length; });
+      return { nome: stringa(e.nome), stato: o ? { nome: stringa(o.nome), colore: stringa(o.colore), fatto: calc.fatte.includes(o.id) } : null, owner: pc ? cella(id, pc).filter((x) => typeof x === 'string').slice(0, 10) : [], scadenza: dc ? giorno(cella(id, dc)) : null, ritardo: tardi(id), avanzamento: calc.elementi[id], fatti: f.filter((x) => calc.elementi[x] === 100).length, sotto: f.length };
+    };
+    const elementi = {}; ids.forEach((id) => { elementi[id] = ha(calc.elementi, id) ? scheda(id) : null; });
+    return { board: Object.assign({ ritardi: vivi.filter((id) => !b.elementi[id].padre && [id].concat(figli.get(id) || []).some(tardi)).length }, calc.board), elementi };
+  }
   /* gli elementi assegnati a una persona, per la pagina "Le mie attività" */
   zMie(chi, docId, titolo) {
     const b = this.board(), calc = calcola(b), out = [];
@@ -1394,8 +1583,8 @@ export class Documento extends DurableObject {
   }
   diffondi(m, tranneTab, tranne) {
     const s = typeof m === 'string' || m instanceof ArrayBuffer || ArrayBuffer.isView(m) ? m : JSON.stringify(m);
-    /* gli ospiti ricevono contenuto e presenza degli altri, non gli avvisi su ciò che non possono leggere (i commenti) */
-    const soloPersone = !!m && m.t === 'dati' && m.cosa === 'iris-commenti';
+    /* gli ospiti ricevono contenuto e presenza degli altri, non gli avvisi su ciò che non possono leggere (commenti, legami con altri documenti, richieste di accesso) */
+    const soloPersone = !!m && m.t === 'dati' && (m.cosa === 'iris-commenti' || m.cosa === 'legami' || m.cosa === 'richieste');
     for (const ws of this.ctx.getWebSockets('dentro')) {
       if (ws === tranne) continue;
       const a = tranneTab || soloPersone ? ws.deserializeAttachment() || {} : null;
