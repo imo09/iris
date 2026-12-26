@@ -15,22 +15,38 @@
     try { await N.KV.set('ianteprima:' + id, I.anteprima(c, 160, 100)); } catch (e) { /* */ }
   }
 
-  function sceltaNuovo() { return I.scegliTemplate({ modo: 'nuova' }); }
+  /* l'esempio completo si chiede dal benvenuto o dal fondo della finestra dei template: in entrambi i casi è questa chiamata */
+  const ESEMPIO = 'Vetrina di iris', apriEsempio = () => N.Shell.nuovo({ titolo: ESEMPIO, esempio: true });
+  function sceltaNuovo() { return I.scegliTemplate({ modo: 'nuova', esempio: apriEsempio }); }
   const contenutoDa = (scelta) => (scelta && scelta.contenuto && (scelta.contenuto.oggetti || []).length ? I.istanzia(scelta.contenuto, 0, 0, U.uid, { contenitore: scelta.cornice ? scelta.nomeCornice : undefined }) : null);
 
   /* home: template in evidenza (K1) e anteprime delle lavagne (K2) */
   const IN_EVIDENZA = [['brainstorming', 'domanda'], ['retrospettiva', 'bma'], ['kanban', 'base'], ['riunione', 'agenda'], ['percorso', 'base'], ['flowchart', 'semplice']];
+  const schedaTp = ([f, v], classe, W, H, conDesc) => { const t = I.trovaTemplate(f, v); return '<button class="tp-sch ' + classe + '" data-f="' + f + '" data-v="' + v + '"><span class="tp-pv">' + I.anteprima(t.variante.fai(), W, H) + '</span><b>' + esc(t.famiglia.nome) + '</b>' + (conDesc ? '<small class="muted">' + esc(t.famiglia.desc) + '</small>' : '') + '</button>'; };
   function introHome(el, Shell) {
     if (!el) return;
-    el.innerHTML = '<section class="tp-home"><div class="tp-home-t"><h2 class="sez">Parti da un template</h2><button class="btn sm" data-tutti>' + ico('grid') + 'Tutti i template</button></div><div class="tp-home-l">' +
-      IN_EVIDENZA.map(([f, v]) => { const t = I.trovaTemplate(f, v); return '<button class="tp-sch tp-picc" data-f="' + f + '" data-v="' + v + '"><span class="tp-pv">' + I.anteprima(t.variante.fai(), 200, 120) + '</span><b>' + esc(t.famiglia.nome) + '</b></button>'; }).join('') + '</div></section>';
-    el.onclick = (e) => {
-      if (e.target.closest('[data-tutti]')) return Shell.nuovo();
-      const b = e.target.closest('[data-f]'); if (!b) return; const t = I.trovaTemplate(b.dataset.f, b.dataset.v);
-      Shell.nuovo({ titolo: t.famiglia.nome, famiglia: t.famiglia.id, variante: t.variante.id, contenuto: t.variante.fai(), cornice: I.pref('tplCornice', true), nomeCornice: t.famiglia.nome });
+    el.innerHTML = '<section class="tp-home"><div class="tp-home-t"><h2 class="sez">Parti da un template</h2><button class="btn sm" data-tutti>' + ico('grid') + 'Tutti i template</button></div><div class="tp-home-l">' + IN_EVIDENZA.map((x) => schedaTp(x, 'tp-picc', 200, 120)).join('') + '</div></section>';
+    let occupato = false; /* una partenza alla volta: un secondo clic durante la creazione non crea una seconda lavagna */
+    el.onclick = async (e) => {
+      const b = e.target.closest('[data-tutti], [data-f], [data-vuota], [data-esempio]'); if (!b || occupato) return; occupato = true;
+      try {
+        if (b.hasAttribute('data-tutti')) await Shell.nuovo();
+        else if (b.hasAttribute('data-vuota')) await Shell.nuovo({ titolo: 'Senza titolo' });
+        else if (b.hasAttribute('data-esempio')) { const testo = b.innerHTML; b.disabled = true; b.textContent = 'Creo l\'esempio...'; try { await apriEsempio(); } finally { if (b.isConnected) { b.disabled = false; b.innerHTML = testo; } } }
+        else { const t = I.trovaTemplate(b.dataset.f, b.dataset.v); await Shell.nuovo({ titolo: t.famiglia.nome, famiglia: t.famiglia.id, variante: t.variante.id, contenuto: t.variante.fai(), cornice: I.pref('tplCornice', true), nomeCornice: t.famiglia.nome }); }
+      } finally { occupato = false; }
     };
   }
+  /* benvenuto: a home vuota (nessuna lavagna propria o condivisa) la striscia dei template lascia il posto a partenze grandi e
+     all'esempio completo, che nasce solo quando lo si chiede. I clic li raccoglie il gestore di introHome */
+  function benvenuto(el) {
+    const dove = U.$('#intro-home', el); if (!dove) return;
+    dove.innerHTML = '<section class="bv" aria-labelledby="bv-t"><div class="bv-testa"><h2 id="bv-t">Da dove vuoi partire?</h2><p class="muted">Parti da un foglio bianco o da un template: lo spazio è infinito e puoi sempre cambiare idea.</p></div>' +
+      '<div class="bv-l"><button class="tp-sch bv-p" data-vuota><span class="tp-pv bv-piu">' + ico('plus') + '</span><b>Lavagna vuota</b><small class="muted">Si parte da zero</small></button>' + IN_EVIDENZA.slice(0, 3).map((x) => schedaTp(x, 'bv-p', 320, 200, true)).join('') + '</div>' +
+      '<div class="bv-piede"><button class="btn" data-tutti>' + ico('grid') + 'Tutti i template</button><div class="bv-es"><p><b>Preferisci prima guardare?</b> <span class="muted">"' + esc(ESEMPIO) + '" è una lavagna già piena, con ogni funzione da provare. Diventa tua: la modifichi o la elimini quando vuoi.</span></p><button class="btn" data-esempio>' + ico('eye') + 'Apri un esempio completo</button></div></div></section>';
+  }
   async function decoraHome(el, docs) {
+    if (!(docs || []).some((d) => !d.eliminato)) benvenuto(el);
     for (const a of U.$$('.dcard[data-doc]', el)) { try { const p = await N.KV.get('ianteprima:' + a.dataset.doc), ic = a.querySelector('.dico'); if (typeof p === 'string' && p.indexOf('<svg') === 0 && ic) { const im = new Image(); im.alt = ''; im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(p); ic.textContent = ''; ic.appendChild(im); ic.classList.add('conanteprima'); } /* come immagine: una stringa vecchia o manomessa non esegue nulla */ } catch (e) { /* */ } }
   }
 
@@ -119,22 +135,33 @@
     return { oggetti: o, connettori: k, voti: mettiVoti({}, { v1: ['p-simo', 'p-giulia'], v2: ['p-simo', 'p-giulia', 'p-marco'], pa1: ['p-marco'], g0: ['p-giulia'] }), risposte: { 'es|p-simo': 0.9, 'es|p-giulia': 0.7 } };
   }
 
+  /* i due file della vetrina: una nota di testo e il marchio */
+  const fileVetrina = async (id) => ({ fn: await D.file.carica(id, testoData('Questo è un file di prova allegato alla lavagna.\nSi scarica con il pulsante sulla scheda.'), 'Note di prova.txt', 'text/plain'),
+    fi: await D.file.carica(id, svgData('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 120"><rect width="150" height="120" rx="10" fill="#0E1D2A"/><rect x="38" y="24" width="48" height="48" rx="12" fill="#E8A867"/><rect x="62" y="48" width="48" height="48" rx="12" fill="#9FCFC6"/><path d="M62 48h24v12a12 12 0 0 1-12 12H62V60a12 12 0 0 1 0-12z" fill="#F6EFDD"/></svg>'), 'Marchio.svg', 'image/svg+xml') });
+  const COMMENTO_VETRINA = 'Il colore dei post-it si cambia dalla barra sopra l\'oggetto.';
+  /* esempio completo su richiesta (benvenuto): la vetrina in una lavagna di chi la chiede, che ne è l'unico autore. Post-it, voti, risposte
+     e commento portano il suo nome; nessun'altra persona compare. Se qualcosa va storto la lavagna a metà non resta in elenco */
+  const soloDi = (c, io) => { const mio = (m) => { const r = {}; Object.keys(m || {}).forEach((k) => { const q = k.slice(0, k.lastIndexOf('|') + 1) + io; if (!(q in r)) r[q] = m[k]; }); return r; }; c.oggetti.forEach((o) => { if (o.tipo === 'postit') o.autore = io; else delete o.autore; }); c.voti = mio(c.voti); c.risposte = mio(c.risposte); return c; };
+  async function esempioCompleto(d) {
+    try { const { fn, fi } = await fileVetrina(d.id); await scrivi(d.id, soloDi(contenutoVetrina(fi.id, fn.id, fn.dimensione), N.Shell.utente.id)); await D.iris.commenta(d.id, 'A', COMMENTO_VETRINA); }
+    catch (e) { try { await D.documenti.elimina(d.id); await D.documenti.distruggi(d.id); } catch (e2) { /* resta nel cestino o in elenco: l'errore che conta è il primo */ } throw e; }
+  }
+
   async function semina({ D, entraCome, membro }) {
     /* le vecchie lavagne di esempio 0.4 vanno nel cestino del loro proprietario, non si cancellano */
     await D._mutaTab('documenti', (t) => { ['i-nomi', 'i-retro'].forEach((k) => { if (t[k] && !t[k].eliminato) t[k].eliminato = U.ora(); }); });
     entraCome('p-simo');
     const nomi = await D.documenti.crea('iris', 'Nomi per la nuova app', 'i5-nomi'), retro = await D.documenti.crea('iris', 'Retrospettiva di ottobre', 'i5-retro'), work = await D.documenti.crea('iris', 'Workshop di prodotto', 'i5-workshop'), vet = await D.documenti.crea('iris', 'Vetrina di iris', 'i5-vetrina');
-    const brief = 'Obiettivo: capire come aiutare chi organizza un viaggio con più tappe. Durata: 90 minuti.', nota = 'Questo è un file di prova allegato alla lavagna.\nSi scarica con il pulsante sulla scheda.';
+    const brief = 'Obiettivo: capire come aiutare chi organizza un viaggio con più tappe. Durata: 90 minuti.';
     const fb = await D.file.carica(work.id, testoData(brief), 'Brief del workshop.txt', 'text/plain');
-    const fn = await D.file.carica(vet.id, testoData(nota), 'Note di prova.txt', 'text/plain');
-    const fi = await D.file.carica(vet.id, svgData('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 120"><rect width="150" height="120" rx="10" fill="#0E1D2A"/><rect x="38" y="24" width="48" height="48" rx="12" fill="#E8A867"/><rect x="62" y="48" width="48" height="48" rx="12" fill="#9FCFC6"/><path d="M62 48h24v12a12 12 0 0 1-12 12H62V60a12 12 0 0 1 0-12z" fill="#F6EFDD"/></svg>'), 'Marchio.svg', 'image/svg+xml');
+    const { fn, fi } = await fileVetrina(vet.id);
     await scrivi(nomi.id, contenutoNomi()); await scrivi(retro.id, contenutoRetro()); await scrivi(work.id, contenutoWorkshop(fb.id, fb.dimensione)); await scrivi(vet.id, contenutoVetrina(fi.id, fn.id, fn.dimensione));
     for (const d of [nomi, retro, work, vet]) { await membro(d.id, 'p-giulia', 'editor'); await membro(d.id, 'p-marco', 'lettore'); }
     /* risultati di una votazione già conclusa nella retrospettiva, per vedere il pannello */
     const xr = await D.iris.apri(retro.id), Mr = I.modello(xr.doc, { senzaUndo: true }), iv = Mr.indiceVoti();
     Mr.doc.transact(() => Mr.sessione.set('votoRisultati', { il: U.ora(), partecipanti: 3, totale: Object.keys(iv).reduce((s, k) => s + iv[k].length, 0), classifica: I.classifica(Mr, iv) }), 'sessione');
     await new Promise((ok) => setTimeout(ok, 300)); xr.chiudi();
-    await D.iris.commenta(nomi.id, 'n1', 'Mi piace perché è corto e si scrive facile.'); await D.iris.commenta(retro.id, 'p1_0', 'Proviamo a spegnere quelle di ogni commento.'); await D.iris.commenta(vet.id, 'A', 'Il colore dei post-it si cambia dalla barra sopra l\'oggetto.');
+    await D.iris.commenta(nomi.id, 'n1', 'Mi piace perché è corto e si scrive facile.'); await D.iris.commenta(retro.id, 'p1_0', 'Proviamo a spegnere quelle di ogni commento.'); await D.iris.commenta(vet.id, 'A', COMMENTO_VETRINA);
     entraCome('p-giulia'); await D.iris.commenta(nomi.id, 'n6', 'D\'accordo, lo terrei come regola per tutte.'); await D.iris.commenta(work.id, 'pe-ps', 'Questa storia è la base di tutto il percorso.');
     entraCome('p-marco'); await D.iris.commenta(retro.id, 'i0', 'Proporrei di provarlo da subito.'); await D.iris.commenta(work.id, 'gi2', 'Questa la farei partire per prima.');
   }
@@ -148,7 +175,7 @@
       { ruolo: 'lettore', utente: 'p-marco', icona: 'eye', desc: 'Guarda, commenta ed esporta, senza modificare' }
     ],
     semina, sceltaNuovo, introHome, decoraHome,
-    creaContenuto: async (d, scelta) => { const c = contenutoDa(scelta); if (c) await scrivi(d.id, c); },
+    creaContenuto: async (d, scelta) => { if (scelta && scelta.esempio) return esempioCompleto(d); const c = contenutoDa(scelta); if (c) await scrivi(d.id, c); },
     apri: (doc, el) => I.apriLavagna(doc, el),
     esportaContenuto: async (d) => {
       const stato = await D.iris.stato(d.id), tmp = new Y.Doc(); Y.applyUpdate(tmp, stato); const c = I.modello(tmp, { senzaUndo: true }).tutto(), file = {};

@@ -10,12 +10,13 @@
   const prev = (chiave, fai, w, h) => cache[chiave + w] || (cache[chiave + w] = I.anteprima(fai(), w, h));
   const sceltaDa = (famiglia, variante) => { const predef = famiglia.varianti[0].id !== variante.id; return { famiglia: famiglia.id, variante: variante.id, contenuto: variante.fai(), nomeCornice: famiglia.nome + (predef ? ' - ' + variante.nome : '') }; };
 
-  /* modo: 'nuova' (creazione) o 'inserisci' (lavagna aperta); restituisce { titolo, famiglia, variante, contenuto, cornice, nomeCornice } o null */
-  I.scegliTemplate = ({ modo }) => new Promise(async (ok) => {
+  /* modo: 'nuova' (creazione) o 'inserisci' (lavagna aperta); restituisce { titolo, famiglia, variante, contenuto, cornice, nomeCornice } o null.
+     esempio: solo con 'nuova', la funzione che crea e apre l'esempio completo; in fondo all'elenco compare la voce che la chiama */
+  I.scegliTemplate = ({ modo, esempio }) => new Promise(async (ok) => {
     const nuova = modo === 'nuova', miei = await I.mieiTemplate(), recenti = I.pref('tplRecenti', []);
     const w = UI.modale('<div class="tp-wrap"><nav class="tp-cat" aria-label="Categorie"></nav><div class="tp-main"></div></div>', { classe: 'grande', chiusa: () => ok(null) });
     const cat = w.el.querySelector('.tp-cat'), main = w.el.querySelector('.tp-main');
-    let cur = 'tutti', q = '', det = null, titolo = '';
+    let cur = 'tutti', q = '', det = null, titolo = '', occupato = false; /* occupato: l'esempio sta nascendo, la finestra non accetta altre scelte */
     const voci = () => [['tutti', 'Tutti i template', null], recenti.length ? ['recenti', 'Recenti', null] : null, ['miei', 'I miei template', miei.length]].filter(Boolean);
     const disegnaCat = () => { cat.innerHTML = voci().map(([id, n, c]) => '<button data-cat="' + id + '" class="' + (cur === id && !det ? 'on' : '') + '">' + esc(n) + (c ? ' <span class="cnt">' + c + '</span>' : '') + '</button>').join('') + '<p class="ey">Casi d\'uso</p>' + I.CATEGORIE.map((c) => '<button data-cat="' + c.id + '" class="' + (cur === c.id && !det ? 'on' : '') + '">' + esc(c.nome) + '</button>').join(''); };
     const tutteFamiglie = () => I.TEMPLATE.filter((f) => nuova || f.id !== 'vuota');
@@ -39,9 +40,14 @@
       let h = testa();
       if (cur === 'miei') h += miei.length ? '<div class="tp-griglia">' + miei.filter((t) => !q.trim() || I.normalizza(t.nome).includes(I.normalizza(q.trim()))).map((t) => '<div class="tp-sch tp-mio" data-mio="' + esc(t.id) + '" role="button" tabindex="0"><span class="tp-pv">' + I.anteprima(t, 320, 200) + '</span><b>' + esc(t.nome) + '</b><small class="muted">' + esc(U.data(t.creato)) + '</small><button class="btn sm" data-del="' + esc(t.id) + '">Elimina</button></div>').join('') + '</div>' : '<p class="muted vuoto">Non hai ancora salvato template. Seleziona più oggetti in una lavagna e scegli "Salva come template".</p>';
       else { const l = filtra(); h += '<h3 class="h3">' + esc(cur === 'tutti' ? 'Tutti i template' : cur === 'recenti' ? 'Recenti' : (I.CATEGORIE.find((c) => c.id === cur) || {}).nome) + '</h3>' + (l.length ? '<div class="tp-griglia">' + l.map(scheda).join('') + '</div>' : '<p class="muted vuoto">Nessun template trovato.</p>'); }
+      if (nuova && esempio) h += '<p class="tp-es muted"><span>Preferisci prima guardare?</span><button type="button" class="btn link" data-esempio' + (occupato ? ' disabled>Creo l\'esempio...' : '>Apri un esempio completo') + '</button></p>';
       main.innerHTML = h;
     };
+    /* la stessa creazione del benvenuto: la finestra resta aperta e ferma finché l'esempio non c'è, così un secondo clic non ne crea un altro;
+       se non riesce (l'errore lo mostra chi crea) la voce torna attiva */
+    const apriEsempio = () => { occupato = true; disegna(); const prima = location.hash; Promise.resolve(esempio()).catch(() => { /* */ }).then(() => { occupato = false; if (location.hash !== prima) { ok(null); if (w.el.isConnected) w.el.parentNode.remove(); } else if (w.el.isConnected) disegna(); }); };
     const conferma = () => {
+      if (occupato) return;
       const f = det.fam, cornice = (main.querySelector('[name=cornice]') || {}).checked !== false && f.id !== 'vuota'; I.salvaPref('tplCornice', !!(main.querySelector('[name=cornice]') || { checked: true }).checked);
       const t = (main.querySelector('[name=t]') || {}).value, base = det.mio ? { famiglia: 'miei', variante: f.id, contenuto: { oggetti: f.oggetti, connettori: f.connettori }, nomeCornice: f.nome } : sceltaDa(f, f.varianti.find((x) => x.id === det.v) || f.varianti[0]);
       if (!det.mio) { const r2 = [base.famiglia + '/' + base.variante].concat(recenti.filter((x) => x !== base.famiglia + '/' + base.variante)).slice(0, 6); I.salvaPref('tplRecenti', r2); }
@@ -49,6 +55,7 @@
     };
     const apriDet = (f, v, mio) => { det = { fam: f, v: v || f.varianti[0].id, mio: !!mio }; disegna(); };
     w.el.addEventListener('click', (e) => {
+      if (occupato) return; if (e.target.closest('[data-esempio]')) return apriEsempio();
       const c = e.target.closest('[data-cat]'), s = e.target.closest('[data-fam]'), v = e.target.closest('[data-v]'), m = e.target.closest('[data-mio]'), d = e.target.closest('[data-del]');
       /* niente conferma: l'eliminazione si annulla dall'avviso (S30) */
       if (d) { e.stopPropagation(); const i = miei.findIndex((x) => x.id === d.dataset.del), t = miei[i]; if (!t) return; eliminaMio(t.id).then(() => { miei.splice(miei.indexOf(t), 1); disegna(); UI.toast('Template "' + t.nome + '" eliminato', '', { testo: 'Annulla', fai: () => I.salvaMioTemplate(t).then(() => { if (!miei.includes(t)) miei.splice(Math.min(i, miei.length), 0, t); if (w.el.isConnected) disegna(); }).catch(UI.errore) }); }).catch(UI.errore); return; }

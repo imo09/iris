@@ -11,6 +11,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   const apri = async (p, titolo) => { await p.locator('.dcard', { hasText: titolo }).first().click(); await p.waitForSelector('.react-flow__node', { timeout: 15000 }); await p.waitForTimeout(500); };
   const nodi = (p) => p.locator('.react-flow__node').count();
   const dati = (p) => p.evaluate(() => 1);
+  const avvisi = async (p) => (await p.locator('#toasts').innerText().catch(() => '')).replace(/\n/g, ' ');
   const ctx = await nuovoCtx(); /* utente Simo, scheda principale */
   const s = await entra(ctx, 'Proprietario');
 
@@ -34,6 +35,71 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     const c2 = await nuovoCtx(), p = await entra(c2, 'Lettore', 'Nomi per la nuova app');
     vero((await p.locator('.chip.ruolo').innerText()).includes('Lettore'), 'chip'); uguali(await p.locator('.strumenti').count(), 0, 'strumenti'); vero(await p.getByRole('button', { name: /Commenti/ }).count() > 0, 'commenti');
     await p.mouse.dblclick(900, 700); await p.waitForTimeout(200); uguali(await nodi(p), 31, 'il Lettore non crea oggetti'); await c2.close();
+  });
+
+  console.log('Benvenuto ed esempio completo');
+  /* un conto nuovo (modalità prova, accesso con il codice): parte senza lavagne, quindi con la pagina iniziale vuota */
+  const contoNuovo = async (email, opz) => { const c2 = await nuovoCtx(opz), p = await A.pagina(c2, errori); await p.goto(A.URL); await p.waitForSelector('.acard'); await p.fill('[name=email]', email); await p.getByRole('button', { name: 'Ricevi il codice' }).click(); await p.waitForSelector('[name=c]'); await p.getByRole('button', { name: 'Inserisci il codice' }).click(); await p.waitForSelector('.modale input', { timeout: 8000 }); await p.fill('.modale input', 'Nora'); await p.getByRole('button', { name: 'Salva' }).click(); await p.waitForSelector('.home'); return p; };
+  const aCasa = async (p) => { await p.evaluate(() => { location.hash = '#/'; }); await p.waitForSelector('.home'); };
+  const mie = (p) => p.evaluate(() => N.D.documenti.elenca('iris').then((l) => l.map((d) => d.titolo + (d.eliminato ? ' (cestino)' : ''))));
+  await prova('benvenuto: a pagina iniziale vuota le partenze grandi prendono il posto della striscia; con una lavagna torna la striscia', async () => {
+    uguali(await s.locator('.bv').count(), 0, 'benvenuto mostrato a chi ha già lavagne');
+    const p = await contoNuovo('nora@esempio.it'); await p.waitForSelector('.bv');
+    uguali(await p.locator('.bv-p').count(), 4, 'partenze grandi'); uguali(await p.locator('.tp-home').count(), 0, 'striscia dei template insieme al benvenuto'); uguali(await p.locator('.dcard').count(), 0, 'lavagne in elenco');
+    vero(await p.getByRole('button', { name: 'Apri un esempio completo' }).isVisible() && await p.locator('.bv').getByRole('button', { name: 'Tutti i template' }).isVisible(), 'pulsanti del benvenuto'); uguali((await mie(p)).join(), '', 'nessuna lavagna nasce da sola');
+    await p.locator('.bv-p', { hasText: 'Lavagna vuota' }).click(); await p.waitForSelector('.lav .suggerimento', { timeout: 15000 }); uguali(await nodi(p), 0, 'la lavagna vuota è vuota'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Senza titolo', 'titolo');
+    await aCasa(p); await p.waitForSelector('.dcard'); uguali(await p.locator('.bv').count(), 0, 'benvenuto ancora presente con una lavagna'); uguali(await p.locator('.tp-picc').count(), 6, 'striscia dei template');
+    /* lavagna nel cestino: la pagina iniziale è di nuovo vuota e il benvenuto torna */
+    await p.locator('.dcard [data-m]').click(); await p.locator('.pop button', { hasText: 'Sposta nel cestino' }).click(); await p.waitForSelector('.bv'); uguali(await p.locator('.cest').count(), 1, 'cestino');
+    await p.locator('.bv-p', { hasText: 'Brainstorming' }).click(); await p.waitForSelector('.react-flow__node', { timeout: 15000 }); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Brainstorming', 'titolo dal template'); vero(await nodi(p) > 5, 'contenuto del template');
+    await aCasa(p); await p.waitForSelector('.dcard'); await p.locator('.dcard [data-m]').click(); await p.locator('.pop button', { hasText: 'Sposta nel cestino' }).click(); await p.waitForSelector('.bv');
+    await p.locator('.bv').getByRole('button', { name: 'Tutti i template' }).click(); await p.waitForSelector('.modale.grande .tp-sch'); await p.keyboard.press('Escape'); await p.context().close();
+  });
+  await prova('esempio completo: nasce solo su richiesta, una volta sola, e chi lo chiede è l\'unico autore', async () => {
+    const p = await contoNuovo('olga@esempio.it'); await p.waitForSelector('.bv'); uguali((await mie(p)).join(), '', 'prima della richiesta non esiste');
+    await p.getByRole('button', { name: 'Apri un esempio completo' }).dblclick(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); await p.waitForTimeout(600);
+    uguali((await mie(p)).join(), 'Vetrina di iris', 'una sola lavagna, anche con due clic'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Vetrina di iris', 'titolo'); vero((await p.locator('.chip.ruolo').innerText()).includes('Proprietario'), 'è di chi l\'ha chiesta');
+    const r = await p.evaluate(async () => { const io = N.Shell.utente.id, d = N.Shell.doc, x = await N.Shell.cfg.esportaContenuto(d), c = x.contenuto, pi = c.oggetti.filter((o) => o.tipo === 'postit');
+      return { io, oggetti: c.oggetti.length, postit: pi.length, altrui: c.oggetti.filter((o) => (o.tipo === 'postit' ? o.autore !== io : o.autore != null)).length, voti: Object.keys(c.voti), risposte: Object.keys(c.risposte), file: Object.keys(x.file).length, commenti: x.commenti.map((k) => k.autore), membri: (await N.D.condivisione.membri(d.id)).map((m) => m.utente) }; });
+    vero(r.oggetti > 80 && r.postit > 20, 'vetrina incompleta: ' + r.oggetti + ' oggetti, ' + r.postit + ' post-it'); uguali(r.altrui, 0, 'oggetti con un altro autore');
+    vero(r.voti.length >= 4 && r.voti.every((k) => k.endsWith('|' + r.io)), 'voti di altri: ' + r.voti.join()); vero(r.risposte.length === 1 && r.risposte[0].endsWith('|' + r.io), 'risposte di altri: ' + r.risposte.join());
+    uguali(r.commenti.join(), r.io, 'autore del commento'); uguali(r.membri.join(), r.io, 'membri'); uguali(r.file, 2, 'file allegati');
+    uguali(await p.locator('.react-flow__node-immagine img').count(), 1, 'immagine della vetrina'); await p.getByRole('button', { name: 'Vista' }).click(); await p.getByText('Mostra gli autori dei post-it').click(); await attendi(async () => (await p.locator('.postit .autore').count()) > 0, 'autori a schermo');
+    const mioNome = await p.evaluate(() => String(N.Shell.nome(N.Shell.utente.id)).split(' ')[0]); uguali((await p.locator('.postit .autore').allInnerTexts()).filter((t) => t !== mioNome).join(), '', 'nomi di altri sui post-it');
+    await aCasa(p); await p.waitForSelector('.dcard'); uguali(await p.locator('.dcard').count(), 1, 'lavagne in elenco'); uguali(await p.locator('.bv').count(), 0, 'benvenuto dopo l\'esempio'); await attendi(async () => (await p.locator('.dcard .dico.conanteprima').count()) === 1, 'anteprima in elenco'); await p.context().close();
+  });
+  await prova('esempio completo che non riesce: l\'errore si vede e nessuna lavagna a metà resta in elenco o nel cestino', async () => {
+    const p = await contoNuovo('piera@esempio.it'); await p.waitForSelector('.bv');
+    await p.evaluate(() => { N.D.file.__carica = N.D.file.carica; N.D.file.carica = async () => { throw Object.assign(new Error('Spazio esaurito (prova)'), { codice: 'spazio' }); }; });
+    await p.getByRole('button', { name: 'Apri un esempio completo' }).click(); await p.waitForSelector('#toasts .toast.bad'); vero(/Spazio esaurito/.test(await avvisi(p)), 'avviso di errore'); uguali((await mie(p)).join(), '', 'lavagna a metà rimasta');
+    vero(await p.locator('.bv').isVisible() && await p.getByRole('button', { name: 'Apri un esempio completo' }).isEnabled(), 'il benvenuto resta, con il pulsante di nuovo attivo');
+    await p.evaluate(() => { N.D.file.carica = N.D.file.__carica; }); await p.getByRole('button', { name: 'Apri un esempio completo' }).click(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); uguali((await mie(p)).join(), 'Vetrina di iris', 'al secondo tentativo nasce'); await p.context().close();
+  });
+  await prova('esempio completo dalla finestra dei template: si ritrova con la pagina iniziale non vuota, nasce una volta sola, non compare dentro una lavagna', async () => {
+    const p = await contoNuovo('sara@esempio.it'); await p.waitForSelector('.bv'); await p.locator('.bv-p', { hasText: 'Lavagna vuota' }).click(); await p.waitForSelector('.lav .suggerimento', { timeout: 15000 });
+    await p.locator('.strumenti').getByRole('button', { name: 'Template' }).click(); await p.waitForSelector('.modale.grande .tp-sch'); uguali(await p.locator('.modale [data-esempio]').count(), 0, 'voce dell\'esempio dentro una lavagna'); await p.keyboard.press('Escape');
+    await aCasa(p); await p.waitForSelector('.dcard'); uguali(await p.locator('.bv').count(), 0, 'benvenuto con una lavagna in elenco');
+    await p.locator('.tp-home').getByRole('button', { name: 'Tutti i template' }).click(); await p.waitForSelector('.modale.grande .tp-es'); const voce = p.locator('.modale [data-esempio]');
+    vero((await p.locator('.modale .tp-main > *').last().getAttribute('class')).includes('tp-es'), 'la voce non è in fondo all\'elenco'); uguali((await voce.innerText()).trim(), 'Apri un esempio completo', 'testo della voce');
+    /* se la creazione non riesce l'errore si vede, non resta nulla a metà e la finestra torna pronta */
+    await p.evaluate(() => { N.D.file.__carica = N.D.file.carica; N.D.file.carica = async () => { throw Object.assign(new Error('Spazio esaurito (prova)'), { codice: 'spazio' }); }; });
+    await voce.scrollIntoViewIfNeeded(); await voce.click(); await p.waitForSelector('#toasts .toast.bad'); await attendi(async () => (await voce.isEnabled()) && (await voce.innerText()).trim() === 'Apri un esempio completo', 'voce di nuovo attiva'); uguali((await mie(p)).join(), 'Senza titolo', 'lavagna a metà rimasta');
+    await p.evaluate(() => { N.D.file.carica = N.D.file.__carica; }); await p.keyboard.press('Escape'); await attendi(async () => (await p.locator('.modale').count()) === 0, 'finestra chiusa');
+    /* da "Nuova lavagna", con due clic: una sola vetrina, di chi la chiede */
+    await p.getByRole('button', { name: 'Nuova lavagna' }).click(); await p.waitForSelector('.modale.grande .tp-es'); await p.locator('.modale [data-esempio]').scrollIntoViewIfNeeded(); await p.locator('.modale [data-esempio]').dblclick();
+    await p.waitForSelector('.react-flow__node', { timeout: 20000 }); await p.waitForTimeout(600); uguali(await p.locator('.modale').count(), 0, 'finestra rimasta aperta sopra la lavagna'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Vetrina di iris', 'titolo');
+    uguali((await mie(p)).sort().join(), 'Senza titolo,Vetrina di iris', 'una sola vetrina, anche con due clic');
+    const r = await p.evaluate(async () => { const io = N.Shell.utente.id, x = await N.Shell.cfg.esportaContenuto(N.Shell.doc), c = x.contenuto; return { io, postit: c.oggetti.filter((o) => o.tipo === 'postit').length, altrui: c.oggetti.filter((o) => (o.tipo === 'postit' ? o.autore !== io : o.autore != null)).length, voti: Object.keys(c.voti), commenti: x.commenti.map((k) => k.autore) }; });
+    vero(r.postit > 20 && r.altrui === 0 && r.voti.every((k) => k.endsWith('|' + r.io)) && r.commenti.join() === r.io, 'autori della vetrina: ' + JSON.stringify(r)); await p.context().close();
+  });
+  await prova('benvenuto su telefono a 360 e tema scuro: tutto dentro lo schermo, l\'esempio si apre', async () => {
+    const p = await contoNuovo('rita@esempio.it', { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, colorScheme: 'dark' }); await p.waitForSelector('.bv'); uguali(await p.evaluate(() => document.documentElement.dataset.tema), 'scuro', 'tema');
+    vero(await p.evaluate(() => document.documentElement.scrollWidth) <= 360, 'la pagina scorre di lato'); for (const q of await p.locator('.bv, .bv-p, .bv .btn, .bv-es').all()) { const r = await q.boundingBox(); vero(r && r.x >= 0 && r.x + r.width <= 360.5 && r.width > 100, 'fuori dallo schermo: ' + JSON.stringify(r)); }
+    for (const q of await p.locator('.bv .btn').all()) vero((await q.boundingBox()).height >= 38, 'pulsante basso per il dito');
+    await p.locator('.bv').getByRole('button', { name: 'Tutti i template' }).tap(); await p.waitForSelector('.modale.grande .tp-es'); await p.locator('.modale [data-esempio]').scrollIntoViewIfNeeded();
+    for (const q of [p.locator('.modale .tp-es'), p.locator('.modale [data-esempio]')]) { const r = await q.boundingBox(); vero(r && r.x >= 0 && r.x + r.width <= 360.5 && r.height >= 38, 'voce dell\'esempio nella finestra dei template: ' + JSON.stringify(r)); }
+    await p.locator('.modale [aria-label=Chiudi]').tap(); await attendi(async () => (await p.locator('.modale').count()) === 0, 'finestra chiusa');
+    await p.getByRole('button', { name: 'Apri un esempio completo' }).tap(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); uguali(await p.locator('.strumenti').count(), 1, 'barra strumenti'); await p.context().close();
   });
 
   console.log('Lavagna: oggetti, selezione, annulla');
@@ -98,6 +164,33 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     await s.keyboard.press('Escape'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400);
     await s.keyboard.press('Control+z'); await s.waitForTimeout(300); uguali(await s.locator('.react-flow__node-disegno').count(), prima, 'annulla il tratto');
   });
+  await prova('penna ed evidenziatore con la griglia accesa: il tratto segue la mano, non la griglia; la gomma cancella dove passa', async () => {
+    await s.keyboard.press('Escape'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400); uguali(await s.locator('.react-flow__background').count(), 1, 'griglia accesa');
+    /* la vista si sposta di lato: si disegna nel vuoto, così la gomma incontra solo i tratti della prova */
+    const tx = () => s.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).e), q = await s.locator('.lav .react-flow').boundingBox(), tx0 = await tx();
+    const vuoto = () => s.evaluate(() => { const l = document.querySelector('.lav .react-flow').getBoundingClientRect(); for (let x = l.right - 120; x > l.left + 300; x -= 20) for (const k of [0.5, 0.35, 0.65]) { const y = l.top + l.height * k, e = document.elementFromPoint(x, y); if (e && e.classList.contains('react-flow__pane')) return { x, y }; } return null; });
+    for (let i = 0; i < 6 && tx0 - await tx() <= q.width; i++) { const da = await vuoto(); vero(da, 'nessun punto vuoto da cui trascinare la vista'); await s.mouse.move(da.x, da.y); await s.mouse.down({ button: 'right' }); await s.mouse.move(q.x + 100, da.y, { steps: 6 }); await s.mouse.up({ button: 'right' }); await s.waitForTimeout(150); }
+    vero(tx0 - await tx() > q.width, 'la vista non si è spostata abbastanza: ' + Math.round(tx0 - await tx())); uguali(await s.locator('.pop').count(), 0, 'menu aperto dal trascinamento');
+    const disegni = () => s.evaluate(async () => (await N.Shell.cfg.esportaContenuto(N.Shell.doc)).contenuto.oggetti.filter((o) => o.tipo === 'disegno'));
+    const prima = (await disegni()).map((o) => o.id), r = await s.locator('.lav').boundingBox(), x = Math.round(r.x + r.width * 0.4), y = Math.round(r.y + r.height * 0.85);
+    const mano = (dy) => { const l = []; for (let i = 0; i <= 40; i++) l.push([x + i * 6, y + dy + Math.round(Math.sin(i / 5) * 22)]); return l; };
+    const traccia = async (pts) => { await s.mouse.move(pts[0][0], pts[0][1]); await s.mouse.down(); for (const q of pts.slice(1)) await s.mouse.move(q[0], q[1]); await s.mouse.up(); };
+    const nuovo = async (gia) => { let o = null; await attendi(async () => { o = (await disegni()).find((q) => !gia.includes(q.id)); return !!o; }, 'tratto salvato'); return o; };
+    /* i punti salvati, in coordinate della lavagna, devono stare sul percorso fatto dal puntatore: con l'allineamento alla griglia se ne scostano fino a 7 */
+    const fedele = async (o, pts, nome) => {
+      const ideale = await s.evaluate((pts) => { const l = document.querySelector('.lav .react-flow').getBoundingClientRect(), v = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform); return pts.map((q) => [(q[0] - l.left - v.e) / v.a, (q[1] - l.top - v.f) / v.a]); }, pts);
+      const salvati = o.punti.split(' ').map((q) => q.split(',').map(Number)).map((q) => [o.x + q[0], o.y + q[1]]);
+      const dist = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); };
+      const scosto = Math.max(...salvati.map((q) => Math.min(...ideale.slice(1).map((b, i) => dist(q, ideale[i], b))))), sullaGriglia = salvati.filter((q) => q.every((c) => Math.abs(c - Math.round(c / 10) * 10) < 0.06)).length;
+      vero(salvati.length >= 8, nome + ': tratto di ' + salvati.length + ' punti'); vero(scosto <= 1.5, nome + ': il tratto si scosta di ' + scosto.toFixed(1) + ' dal percorso del puntatore'); vero(sullaGriglia < salvati.length / 2, nome + ': ' + sullaGriglia + ' punti su ' + salvati.length + ' sono allineati alla griglia');
+    };
+    await s.keyboard.press('p'); await s.waitForTimeout(200); const m1 = mano(0); await traccia(m1); const d1 = await nuovo(prima); await fedele(d1, m1, 'penna'); uguali(d1.opacita, 1, 'opacità della penna');
+    await s.locator('.strumenti').getByRole('button', { name: 'Penna' }).click(); await s.locator('.pop').getByText('Evidenziatore', { exact: true }).click(); await s.waitForTimeout(200); const m2 = mano(-70); await traccia(m2); const d2 = await nuovo(prima.concat(d1.id)); await fedele(d2, m2, 'evidenziatore'); uguali(d2.spessore, 16, 'spessore dell\'evidenziatore'); uguali(d2.opacita, 0.35, 'opacità dell\'evidenziatore');
+    /* la gomma lavora sullo schermo: ripassando sui due tratti li toglie, e solo quelli */
+    await s.locator('.strumenti').getByRole('button', { name: 'Penna' }).click(); await s.locator('.pop').getByText('Gomma', { exact: true }).click(); await s.waitForTimeout(200); await traccia(m1); await s.waitForTimeout(200); await traccia(m2);
+    let dopo = []; await attendi(async () => { dopo = (await disegni()).map((o) => o.id); return !dopo.includes(d1.id) && !dopo.includes(d2.id); }, 'la gomma non ha tolto i due tratti').catch((e) => { throw new Error(e.message + ': restano ' + dopo.filter((q) => !prima.includes(q)).length + ' tratti nuovi'); });
+    uguali(dopo.slice().sort().join(), prima.slice().sort().join(), 'la gomma ha tolto anche altro'); await s.keyboard.press('Escape'); await s.keyboard.press('v'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400);
+  });
 
   console.log('Template');
   await prova('finestra template: 39 varianti, ricerca, dettaglio e inserimento in blocco selezionato', async () => {
@@ -133,6 +226,32 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   await prova('reazioni: Giulia reagisce, Simo vede l\'emoji', async () => { await g.getByRole('button', { name: 'Reazioni' }).click(); await g.getByRole('button', { name: 'Reazione 🎉' }).click(); await attendi(async () => (await s.locator('.reaz').count()) > 0, 'reazione'); });
   await prova('segui: Simo segue Giulia, si ferma con un clic', async () => {
     await s.locator('.pres-lav .pav-l:not(.io)').first().click(); await s.getByText(/Segui Giulia/).click(); await s.waitForSelector('.segui-pill'); await s.mouse.click(300, 300); await attendi(async () => (await s.locator('.segui-pill').count()) === 0, 'smetti di seguire');
+  });
+  /* dove sta, sullo schermo di chi guarda, il cursore di un altro rispetto al centro della lavagna; e quale punto della lavagna è al centro */
+  const scarto = (p) => p.evaluate(() => { const c = document.querySelector('.cursore'), l = document.querySelector('.lav .react-flow').getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(c).transform); return { dx: Math.round(m.e - l.width / 2), dy: Math.round(m.f - l.height / 2) }; });
+  const vistaDi = (p) => p.evaluate(() => { const m = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform), l = document.querySelector('.lav .react-flow').getBoundingClientRect(); return { cx: (l.width / 2 - m.e) / m.a, cy: (l.height / 2 - m.f) / m.a, zoom: m.a }; });
+  const alCentro = async (p, msg) => attendi(async () => { const q = await scarto(p); return Math.abs(q.dx) <= 2 && Math.abs(q.dy) <= 2; }, msg);
+  const sposta = async (p, dx, dy) => { await p.mouse.move(400, 300); await p.mouse.down({ button: 'right' }); await p.mouse.move(400 + dx, 300 + dy, { steps: 4 }); await p.mouse.up({ button: 'right' }); await p.waitForTimeout(150); };
+  await prova('vai da: la vista si centra sul cursore di Giulia, senza cambiare zoom, e il cursore lampeggia', async () => {
+    await g.mouse.move(640, 430); await g.mouse.move(700, 520); await s.waitForSelector('.cursore'); await sposta(s, 150, 90); const prima = await scarto(s), z = (await vistaDi(s)).zoom; vero(Math.abs(prima.dx) > 40 || Math.abs(prima.dy) > 40, 'cursore già al centro: ' + JSON.stringify(prima));
+    await s.locator('.pres-lav .pav-l:not(.io)').first().click(); await s.getByText(/Vai da Giulia/).click(); await s.waitForSelector('.cursore.lampo .lampo-c'); await alCentro(s, 'cursore al centro dopo "Vai da"');
+    vero(Math.abs((await vistaDi(s)).zoom - z) < 0.001, 'lo zoom è cambiato'); uguali(await s.locator('.segui-pill').count(), 0, '"Vai da" non è "Segui"'); await attendi(async () => (await s.locator('.lampo-c').count()) === 0, 'il lampo finisce', 4000);
+  });
+  await prova('vai da: anche con un clic sull\'etichetta del cursore e con un doppio clic sull\'avatar', async () => {
+    await sposta(s, -130, 70); await s.locator('.cursore span').click(); await s.waitForSelector('.cursore.lampo'); await alCentro(s, 'cursore al centro dopo il clic sull\'etichetta'); await s.waitForTimeout(1700);
+    await sposta(s, 110, -80); await s.locator('.pres-lav .pav-l:not(.io)').first().dblclick(); await s.waitForSelector('.cursore.lampo'); await alCentro(s, 'cursore al centro dopo il doppio clic'); uguali(await s.locator('.pop').count(), 0, 'menu rimasto aperto');
+    /* mentre si disegna l\'etichetta non riceve il clic: non ruba il tratto */
+    await s.keyboard.press('p'); uguali(await s.locator('.cursore span').evaluate((e) => getComputedStyle(e).pointerEvents), 'none', 'etichetta attiva con la penna'); await s.keyboard.press('v'); uguali(await s.locator('.cursore span').evaluate((e) => getComputedStyle(e).pointerEvents), 'auto', 'etichetta spenta con Seleziona');
+  });
+  await prova('vai da: se la persona ha il puntatore fuori dalla lavagna si va alla parte che sta guardando', async () => {
+    await g.mouse.move(600, 20); await attendi(async () => (await s.locator('.cursore').count()) === 0, 'cursore di Giulia tolto'); await sposta(s, 200, 120);
+    await s.locator('.pres-lav .pav-l:not(.io)').first().dblclick(); const vg = await vistaDi(g); await attendi(async () => { const v = await vistaDi(s); return Math.abs(v.cx - vg.cx) < 3 && Math.abs(v.cy - vg.cy) < 3; }, 'vista di Simo su quella di Giulia');
+    uguali(await s.locator('.lampo-c').count(), 0, 'lampo senza cursore'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400);
+  });
+  await prova('porta tutti qui: Giulia arriva nella vista di Simo; "Smetti di farti seguire" c\'è subito e la libera', async () => {
+    await sposta(s, 120, 60); await s.locator('.pres-lav .pav-l.io').click(); await s.locator('.pop').getByText('Porta tutti qui', { exact: true }).click(); await g.waitForSelector('.segui-pill'); vero(/Stai seguendo Simo/.test(await g.locator('.segui-pill').innerText()), 'pillola di Giulia');
+    const vs = await vistaDi(s); await attendi(async () => { const v = await vistaDi(g); return Math.abs(v.cx - vs.cx) < 3 && Math.abs(v.cy - vs.cy) < 3; }, 'vista di Giulia su quella di Simo');
+    await s.locator('.pres-lav .pav-l.io').click(); await s.locator('.pop').getByText('Smetti di farti seguire', { exact: true }).click({ timeout: 3000 }); await attendi(async () => (await g.locator('.segui-pill').count()) === 0, 'Giulia non segue più'); await s.keyboard.press('Shift+1'); await g.keyboard.press('Shift+1'); await s.waitForTimeout(400);
   });
   await prova('simulazione collaboratori: 3 cursori e nessuna modifica', async () => { const base = await s.locator('.cursore').count(); await s.getByRole('button', { name: 'Vista' }).click(); await s.getByText('Simula collaboratori (prova)').click(); await attendi(async () => (await s.locator('.cursore').count()) >= base + 3, '3 cursori simulati', 6000); await s.getByRole('button', { name: 'Vista' }).click(); await s.getByText('Simula collaboratori (prova)').click(); await attendi(async () => (await s.locator('.cursore').count()) === base, 'cursori spenti'); });
 
@@ -193,7 +312,6 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
 
 
   /* ---------- 0.5, revisione: correzioni, funzioni nuove, sicurezza ---------- */
-  const avvisi = async (p) => (await p.locator('#toasts').innerText().catch(() => '')).replace(/\n/g, ' ');
   const archi = (p) => p.locator('.react-flow__edge').count();
   const selezionati = (p) => p.locator('.react-flow__node.selected').count();
   const cr = await nuovoCtx(); await cr.grantPermissions(['clipboard-read', 'clipboard-write']);
