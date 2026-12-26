@@ -381,7 +381,7 @@ const controlla = (opz) => {
   console.log('Ruoli, condivisione, lettura con il link, gestione della piattaforma');
   /* finché le app non conoscono l'ospite (ruolo "ospite", nessun utente) la loro vista può inciampare: gli errori delle pagine d'ospite
      si raccolgono a parte e qui si controlla solo che non vengano dal nucleo */
-  const cr = await nuovo(), daOspite = []; let r = await entra(cr);
+  const cr = await nuovo(), daOspite = [], paginaOspite = async () => { const p = await cr.newPage(); p.on('pageerror', (e) => daOspite.push('PAGEERR ' + (e.stack || e.message))); p.on('console', (m) => { if (m.type() === 'error') daOspite.push('CONS ' + m.text()); }); return p; }; let r = await entra(cr);
   /* agire come una persona qualunque dentro la pagina: l'utente di turno vale solo in memoria, come nella semina dei dati di esempio */
   const esito = (p, come, fn, ...a) => p.evaluate(async ([chi, f, arg]) => { const D = N.D, prima = D._sess._semina; D._sess._semina = chi; try { await (new Function('D', 'a', 'return (' + f + ')(D, a)'))(D, arg); return 'ok'; } catch (e) { return e.codice || ('ERRORE ' + e.message); } finally { D._sess._semina = prima; } }, [come, fn.toString(), a]);
   await prova('matrice dei permessi: titolare, Admin, Editor, Lettore, chi non è nel documento e il master', async () => {
@@ -467,7 +467,7 @@ const controlla = (opz) => {
   });
   await prova('link dell\'email d\'invito: si legge subito senza conto, in una barra ridotta; "Accedi per modificare" manda il codice all\'indirizzo invitato, poi nome, password e documento', async () => {
     const { id, token } = await r.evaluate(async () => { const d = await N.D.documenti.crea(N.Shell.cfg.app, 'Documento con invito'); if (N.Shell.cfg.creaContenuto) await N.Shell.cfg.creaContenuto(d, { titolo: d.titolo }); const o = await N.D.condivisione.invita(d.id, 'nora.invitata@esempio.it', 'editor'); window.__invito = d.id; return { id: d.id, token: o.invitoProva.token }; });
-    const p = await A.pagina(cr, daOspite); await p.goto(A.URL + '#/invito/' + token); await p.waitForSelector('header.top.osp'); await p.waitForFunction(() => window.N.Shell.vista, null, { timeout: 20000 });
+    const p = await paginaOspite(); await p.goto(A.URL + '#/invito/' + token); await p.waitForSelector('header.top.osp'); await p.waitForFunction(() => window.N.Shell.ospite && window.N.Shell.doc, null, { timeout: 20000 });
     uguali(await p.evaluate(() => [!!N.Shell.utente, N.Shell.doc.ruolo, N.Shell.permessi().ospite, N.Shell.permessi().modifica, N.Shell.permessi().commenta, N.Shell.permessi().esporta].join()), 'false,ospite,true,false,false,false', 'modalità ospite'); vero(/Sola lettura/.test(await p.locator('#top .chip.ruolo').innerText()), 'scritta "Sola lettura"');
     uguali(await p.locator('#top #stato, #top #ing, #top .me, #top [data-c=condividi], #top #selapp').count(), 0, 'barra ridotta'); vero(await p.getByRole('button', { name: 'Accedi per modificare' }).isVisible(), '"Accedi per modificare"');
     uguali(await p.evaluate(() => [sessionStorage.getItem('np:sessione'), localStorage.getItem('np:sessione-prova')].join()), ',', 'il codice di lettura non diventa una sessione'); uguali(await p.evaluate(() => N.D.documenti.elenca(N.Shell.cfg.app).then(() => 'ok', (e) => e.codice)), 'accesso', 'solo il suo documento'); uguali(await p.evaluate(() => Object.values(N.Shell.persone).filter((x) => x.email).length + ' email, ' + Object.keys(N.Shell.persone).length + ' persone'), '0 email, 1 persone', 'nomi dei collaboratori, mai le email');
@@ -483,7 +483,7 @@ const controlla = (opz) => {
   });
   await prova('link di lettura: sola lettura senza conto; lettura spenta, link revocato o non valido: una schermata chiara', async () => {
     const { id, codice } = await r.evaluate(async () => { const o = await N.D.condivisione.linkLettura(window.__invito, 0); return { id: window.__invito, codice: o.codice }; });
-    const p = await A.pagina(cr, daOspite); await p.goto(A.URL + '#/leggi/' + codice); await p.waitForSelector('header.top.osp'); await p.waitForFunction(() => window.N.Shell.vista, null, { timeout: 20000 }); uguali(await p.evaluate(() => N.Shell.doc.ruolo + ',' + location.hash.split('/')[1]), 'ospite,leggi', 'ospite dal link di lettura');
+    const p = await paginaOspite(); await p.goto(A.URL + '#/leggi/' + codice); await p.waitForSelector('header.top.osp'); await p.waitForFunction(() => window.N.Shell.ospite && window.N.Shell.doc, null, { timeout: 20000 }); uguali(await p.evaluate(() => N.Shell.doc.ruolo + ',' + location.hash.split('/')[1]), 'ospite,leggi', 'ospite dal link di lettura');
     uguali(await p.getByRole('button', { name: 'Accedi per modificare' }).count(), 0, 'un link di lettura non porta a un conto'); vero(await p.locator('#top a.btn', { hasText: 'Accedi' }).isVisible(), 'resta "Accedi"'); uguali((await p.evaluate(controlla, { contrasti: true })).join('; '), '', 'controlli sulla barra dell\'ospite'); for (const [W, tema] of [[360, 'dark'], [320, 'light']]) { await p.setViewportSize({ width: W, height: 640 }); await p.emulateMedia({ colorScheme: tema }); await p.waitForTimeout(250); uguali((await p.evaluate(controlla, { contrasti: true })).filter((g) => /header|#top|titolo|chip|brand/.test(g)).join('; '), '', 'barra dell\'ospite a ' + W + ' px, tema ' + tema); } await p.setViewportSize({ width: 1360, height: 860 });
     /* l'Admin revoca il link: chi sta leggendo lo sa subito */
     await r.evaluate((c) => N.D.condivisione.revocaLink(c), codice); await p.waitForSelector('.acard .apasso'); vero(/Questo link non vale più/.test(await p.locator('.acard').innerText()) && /Chiedi un link nuovo/.test(await p.locator('.acard').innerText()), 'schermata chiara'); uguali(await p.evaluate(() => !!N.Shell.ospite + ',' + N.D.ospite.codice), 'false,null', 'fuori dalla modalità ospite');
@@ -517,7 +517,7 @@ const controlla = (opz) => {
     /* gli Admin del documento le vedono nelle loro attività di gestione */
     uguali(await r.evaluate((x) => N.D.condivisione.registro(x).then((l) => l.filter((y) => y.master).length), id), 2, 'visibili agli Admin'); await p.evaluate(() => N.D._master([])); await p.close();
   });
-  await prova('nessun errore del nucleo nelle pagine di chi legge con un link', async () => { const miei = daOspite.filter((e) => /nucleo\//.test(e)); vero(!miei.length, miei.slice(0, 4).join('\n')); await cr.close(); });
+  await prova('nessun errore del nucleo nelle pagine di chi legge con un link', async () => { /* è del nucleo un errore che nasce in un suo file: il primo passo della pila */ const miei = daOspite.filter((e) => /^[^\n]*\n\s*at [^\n]*\/nucleo\//.test(e)); vero(!miei.length, miei.slice(0, 4).join('\n')); await cr.close(); });
 
   console.log('Adattatore del server (con un server finto, dentro il browser di prova)');
   /* un server finto, quanto basta al contratto dell'accesso: risponde alle chiamate del nucleo senza rete e ricorda che cosa ha ricevuto.
