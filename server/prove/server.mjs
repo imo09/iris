@@ -1,16 +1,20 @@
-/* nucleo - prove del server in locale. Avvio: `npx wrangler dev --port 8787` con .dev.vars (EMAIL_PROVA=1), poi `node prove/server.mjs`. */
+/* nucleo - prove del server in locale. Avvio: `npx wrangler dev --port 8787` con .dev.vars (EMAIL_PROVA=1), poi `node prove/server.mjs`
+   dalla cartella server (l'ultimo controllo legge il database locale con wrangler). */
+import { pbkdf2Sync, randomBytes, createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 const API = process.env.API || 'http://localhost:8787';
 let passate = 0, fallite = 0;
 const ok = (cond, nome, extra) => { if (cond) passate++; else { fallite++; console.log('FALLITA: ' + nome + (extra !== undefined ? ' -> ' + JSON.stringify(extra) : '')); } };
 const tab = () => 't' + Math.random().toString(36).slice(2, 8);
 function cliente(nome) {
-  const c = { token: null, tab: tab(), nome, ip: '10.' + Math.floor(Math.random() * 250) + '.' + Math.floor(Math.random() * 250) + '.' + Math.floor(Math.random() * 250) }; /* in locale ogni cliente ha un suo indirizzo, per non incappare nel freno per IP */
+  const c = { token: null, tab: tab(), nome, app: 'iris', origine: 'http://localhost:8123', ip: '10.' + Math.floor(Math.random() * 250) + '.' + Math.floor(Math.random() * 250) + '.' + Math.floor(Math.random() * 250) }; /* in locale ogni cliente ha un suo indirizzo, per non incappare nel freno per IP */
   c.rpc = async (f, ...a) => {
-    const r = await fetch(API + '/rpc', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json', Origin: 'http://localhost:8123', 'CF-Connecting-IP': c.ip }, c.token ? { authorization: 'Bearer ' + c.token } : {}), body: JSON.stringify({ f, a, app: 'iris', tab: c.tab }) });
+    const r = await fetch(API + '/rpc', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json', Origin: c.origine, 'CF-Connecting-IP': c.ip }, c.ua ? { 'User-Agent': c.ua } : {}, c.token ? { authorization: 'Bearer ' + c.token } : {}), body: JSON.stringify({ f, a, app: c.app || undefined, tab: c.tab }) });
     const j = await r.json(); if (j.errore) { const e = new Error(j.errore.messaggio); e.codice = j.errore.codice; e.stato = r.status; e.attesa = j.errore.attesa; throw e; } return j.r;
   };
   c.fallisce = async (codice, f, ...a) => { try { await c.rpc(f, ...a); return false; } catch (e) { return e.codice === codice ? true : (console.log('  atteso ' + codice + ', avuto ' + e.codice + ': ' + e.message), false); } };
-  c.entra = async (email) => { const r = await c.rpc('accesso.inviaCodice', email); const x = await c.rpc('accesso.verificaCodice', email, r.codiceProva, r.richiesta); c.token = x.token; c.u = x.profilo; return x.profilo; };
+  c.errore = async (f, ...a) => { try { await c.rpc(f, ...a); return {}; } catch (e) { return e; } };
+  c.entra = async (email, resta) => { const r = await c.rpc('accesso.inviaCodice', email); const x = await c.rpc('accesso.verificaCodice', email, r.codiceProva, r.richiesta, resta); c.token = x.token; c.u = x.profilo; c.x = x; return x.profilo; };
   c.ws = (doc) => new Promise((si, no) => {
     const w = new WebSocket(API.replace(/^http/, 'ws') + '/ws/' + doc, ['np', c.token, c.tab]); w.binaryType = 'arraybuffer'; w.msg = [];
     w.onmessage = (e) => w.msg.push(typeof e.data === 'string' ? (e.data === 'pong' ? { t: 'pong' } : JSON.parse(e.data)) : new Uint8Array(e.data));
@@ -211,6 +215,146 @@ await C.rpc('condivisione.esci', z.id); ok(await C.fallisce('permesso', 'documen
   ok(await e1.fallisce('conferma', 'profilo.elimina', 'altra@esempio.it'), 'eliminare il conto chiede la propria email'); await e1.rpc('profilo.elimina', em.toUpperCase());
   ok(await e1.fallisce('accesso', 'documenti.elenca', 'zeno') && await B.fallisce('assente', 'documenti.apri', de.id), 'conto eliminato: sessione chiusa e documenti spariti'); await e1.entra(em); ok((await e1.rpc('documenti.elenca', 'zeno')).length === 0 && e1.u.nome === '', 'rientrando con la stessa email il conto è nuovo e vuoto'); }
 await A.rpc('accesso.esci'); ok(await A.fallisce('accesso', 'documenti.elenca', 'iris'), 'dopo l\'uscita la sessione non vale');
+
+/* ---------------------------------------------------------------------------------------------
+   0.7 - password, sessioni brevi, dispositivi collegati, lasciapassare tra le app
+   --------------------------------------------------------------------------------------------- */
+/* la chiave che il browser ricava dalla password: PBKDF2-SHA-256, 600.000 giri, sale dall'email. Il server vede solo questa */
+const chiaveDi = (email, password) => pbkdf2Sync(password, 'nucleo-nautargo:' + email.trim().toLowerCase(), 600000, 32, 'sha256').toString('hex');
+const chiaveCaso = () => randomBytes(32).toString('hex'), impronta = (t) => createHash('sha256').update(t).digest('hex');
+const UA = { chrome: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', edge: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+  iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0', android: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15' };
+const segreti = []; /* tutto ciò che non deve mai comparire in chiaro nel database */
+const nuovo = (nome, ua, app) => Object.assign(cliente(nome), ua ? { ua } : {}, app ? { app } : {});
+/* un conto nuovo con la password già impostata */
+const conto = async (nome) => { const c = nuovo(nome), email = nome.toLowerCase() + '-' + seme + '@esempio.it', k = chiaveCaso(); await c.entra(email); await c.rpc('accesso.impostaPassword', k); segreti.push(k, c.token); return { c, email, k }; };
+const conPassword = async (email, k, resta, ua, app) => { const c = nuovo('p', ua, app), x = await c.rpc('accesso.entra', email, k, resta); c.token = x.token; c.u = x.profilo; c.x = x; segreti.push(x.token); return c; };
+const fantasma = 'fantasma-' + seme + '@esempio.it';
+/* come fanno le app, appena aperta la connessione si presenta */
+const collega = async (c, doc) => { const w = await c.ws(doc); w.send(JSON.stringify({ t: 'ciao' })); return w; };
+
+/* il lasciapassare che deve scadere si chiede subito e si prova in fondo, passati i 30 secondi */
+const LP = await conto('LP'); const gScaduto = (await LP.c.rpc('accesso.lasciapassare', 'zeno')).gettone, gScadutoIl = Date.now(); segreti.push(gScaduto);
+
+/* password: impostarla, entrare, nessuna differenza tra conto inesistente, conto senza password e password sbagliata */
+const ep = 'p-' + seme + '@esempio.it', kp = chiaveDi(ep, 'una password lunga'), kp2 = chiaveDi(ep, 'un\'altra password'); segreti.push(kp, kp2);
+const P = nuovo('P', UA.chrome); await P.entra(ep, true);
+ok(/^[0-9a-f]{64}$/.test(kp) && kp !== kp2 && kp === chiaveDi(' ' + ep.toUpperCase() + ' ', 'una password lunga'), 'la chiave derivata nel browser: 64 cifre esadecimali, email normalizzata');
+ok(P.x.haPassword === false && P.x.profilo.haPassword === false && (await P.rpc('accesso.utente')).haPassword === false, 'senza password: lo dicono la risposta di accesso e il profilo', P.x);
+const eNo = await nuovo('x').errore('accesso.entra', fantasma, kp, true), eSenza = await nuovo('x').errore('accesso.entra', ep, kp, true);
+ok(eNo.codice === 'credenziali' && eNo.stato === 401 && eNo.message === 'Email o password non corretti' && eSenza.codice === eNo.codice && eSenza.message === eNo.message && eSenza.stato === eNo.stato, 'conto inesistente e conto senza password: lo stesso errore', [eNo.codice, eSenza.codice]);
+{ const x = nuovo('x'); ok(await x.fallisce('credenziali', 'accesso.entra', ep, 'una password lunga', true) && await x.fallisce('credenziali', 'accesso.entra', ep, kp.toUpperCase(), true) && await x.fallisce('credenziali', 'accesso.entra', 'non-una-email', kp, true) && await x.fallisce('credenziali', 'accesso.entra', ep) && await x.fallisce('credenziali', 'accesso.entra', ep, { a: 1 }), 'chiave o email malformate: lo stesso errore'); }
+ok(await nuovo('x').fallisce('accesso', 'accesso.impostaPassword', kp) && await P.fallisce('password', 'accesso.impostaPassword', 'corta') && await P.fallisce('password', 'accesso.impostaPassword') && await P.fallisce('password', 'accesso.impostaPassword', kp + 'a'), 'impostare la password: serve la sessione e una chiave valida');
+const Pb = nuovo('Pb', UA.iphone); await Pb.entra(ep);
+{ const r = await P.rpc('accesso.impostaPassword', kp); ok(r.ok === true && r.avvisoProva && r.avvisoProva.a === ep && /password/.test(r.avvisoProva.oggetto), 'password impostata senza quella attuale (il conto non ne aveva), con email di avviso', r); }
+ok((await P.rpc('accesso.utente')).haPassword === true && (await P.rpc('profilo.salva', { nome: 'Piera' })).haPassword === true, 'il profilo dice che la password c\'è');
+ok((await Pb.rpc('accesso.utente')) === null && (await P.rpc('accesso.utente')).id === P.u.id, 'impostare la password chiude le altre sessioni, non questa');
+const P3 = await conPassword(' ' + ep.toUpperCase() + ' ', kp, false, UA.firefox);
+ok(P3.x.token.length >= 40 && P3.x.profilo.id === P.u.id && P3.x.haPassword === true && P3.x.profilo.haPassword === true && P3.x.profilo.password === undefined && Object.keys(P3.x).sort().join() === 'haPassword,profilo,token', 'accesso con la password: stessa risposta dell\'accesso con il codice', P3.x);
+ok((await P.rpc('accesso.utente')).id === P.u.id, 'un accesso nuovo non chiude gli altri');
+{ const e = await nuovo('x').errore('accesso.entra', ep, kp2, true); ok(e.codice === 'credenziali' && e.message === eNo.message && e.stato === eNo.stato && e.attesa === undefined, 'password sbagliata: lo stesso errore del conto inesistente', e.codice); }
+/* cambiarla: serve quella attuale, tranne nei dieci minuti dopo un accesso con il codice */
+ok(await P3.fallisce('credenziali', 'accesso.impostaPassword', kp2) && await P3.fallisce('credenziali', 'accesso.impostaPassword', kp2, 'boh') && await P3.fallisce('credenziali', 'accesso.impostaPassword', kp2, kp2), 'cambiare la password da una sessione nata con la password: serve quella attuale, giusta');
+ok((await P3.rpc('accesso.impostaPassword', kp2, kp)).ok === true && (await P.rpc('accesso.utente')) === null && (await P3.rpc('accesso.utente')).haPassword, 'password cambiata con quella attuale: le altre sessioni cadono');
+ok(await nuovo('x').fallisce('credenziali', 'accesso.entra', ep, kp, true) && (await conPassword(ep, kp2, true)).u.id === P.u.id, 'dopo il cambio vale solo la password nuova');
+{ const d = nuovo('Pd'); await d.entra(ep); ok((await d.rpc('accesso.impostaPassword', kp)).ok === true && (await conPassword(ep, kp, true)).u.id === P.u.id, 'password dimenticata: dopo un accesso con il codice si reimposta senza quella attuale'); }
+
+/* blocco dopo cinque errori: uguale per un conto vero e per un indirizzo senza conto; il codice via email resta possibile */
+const cinque = async (email, k) => { const out = []; for (let i = 0; i < 6; i++) { const e = await nuovo('x').errore('accesso.entra', email, k, true); out.push(e.codice + (e.attesa ? ':' + (e.attesa > 890 && e.attesa <= 900) + ':' + e.stato : '') + '/' + e.message); } return out; };
+{ const b1 = await cinque(ep, kp2), b2 = await cinque('b-' + fantasma, kp2);
+  ok(b1.slice(0, 4).every((x) => x === 'credenziali/Email o password non corretti') && /^attesa:true:429\/Troppi tentativi/.test(b1[4]) && /^attesa:true:429\//.test(b1[5]), 'quattro errori, al quinto la password è bloccata 15 minuti', b1);
+  ok(JSON.stringify(b1) === JSON.stringify(b2), 'il blocco è identico per un indirizzo senza conto', b2);
+  const e = await nuovo('x').errore('accesso.entra', ep, kp, true); ok(e.codice === 'attesa' && e.attesa > 880, 'durante il blocco nemmeno la password giusta entra', e.codice);
+  const d = nuovo('Pe'); await d.entra(ep); ok(d.u.id === P.u.id, 'durante il blocco si entra con il codice via email');
+  ok((await d.rpc('accesso.impostaPassword', kp2)).ok && (await conPassword(ep, kp2, true)).u.id === P.u.id, 'reimpostata la password dopo il codice, il blocco cade'); }
+{ const Q = await conto('Q'), q = await conPassword(Q.email, Q.k, true), out = []; for (let i = 0; i < 5; i++) out.push((await q.errore('accesso.impostaPassword', chiaveCaso(), chiaveCaso())).codice);
+  ok(out.join() === 'credenziali,credenziali,credenziali,credenziali,attesa' && await q.fallisce('attesa', 'accesso.impostaPassword', chiaveCaso(), Q.k) && await nuovo('x').fallisce('attesa', 'accesso.entra', Q.email, Q.k, true), 'anche la password attuale sbagliata conta verso il blocco', out);
+  ok((await q.rpc('accesso.utente')).id === Q.c.u.id, 'il blocco della password non chiude le sessioni aperte'); }
+{ const R = await conto('R'), es = await Promise.all(Array.from({ length: 12 }, () => nuovo('x').errore('accesso.entra', R.email, chiaveCaso(), true))), n = (k) => es.filter((e) => e.codice === k).length;
+  ok(n('credenziali') === 4 && n('attesa') === 8 && await nuovo('x').fallisce('attesa', 'accesso.entra', R.email, R.k, true), 'dodici prove in parallelo: se ne confrontano al massimo cinque, poi il blocco', es.map((e) => e.codice)); }
+{ const f = nuovo('F'), out = []; for (let i = 0; i < 11; i++) out.push(await f.errore('accesso.entra', 'f' + i + '-' + fantasma, chiaveCaso(), true)); ok(out.slice(0, 10).every((e) => e.codice === 'credenziali') && out[10].codice === 'attesa' && out[10].attesa === 60, 'freno per indirizzo di rete sulle prove di password', out.map((e) => e.codice)); }
+{ const T = nuovo('T'); await T.entra('t2-' + seme + '@esempio.it'); const out = []; for (let i = 0; i < 4; i++) out.push(await T.rpc('accesso.impostaPassword', chiaveCaso())); ok(out.every((r) => r.ok) && out.slice(0, 3).every((r) => r.avvisoProva) && out[3].avvisoProva === null, 'email di avviso: al massimo tre al giorno per persona, la password cambia lo stesso', out); }
+
+/* sessioni: durata, elenco dei dispositivi, chiusura da lontano */
+const S = await conto('S1'); S.c.ua = UA.chrome;
+const s1 = await conPassword(S.email, S.k, true, UA.chrome), s2 = nuovo('s2', UA.iphone, 'zeno'); await s2.entra(S.email, false); const s3 = await conPassword(S.email, S.k, false, UA.edge), s4 = await conPassword(S.email, S.k, true, UA.firefox);
+segreti.push(s2.token);
+{ const l = await s1.rpc('accesso.sessioni'), di = (c) => l.find((x) => x.etichetta === etichette.get(c)), etichette = new Map([[s1, 'Chrome su Windows'], [s2, 'Safari su iPhone'], [s3, 'Edge su Windows'], [s4, 'Firefox su Linux']]);
+  ok(l.length === 5 && l.every((x) => Object.keys(x).sort().join() === 'app,creata,etichetta,id,persistente,questa,ultimoUso') && l[0].questa === true && l.filter((x) => x.questa).length === 1 && l[0].etichetta === 'Chrome su Windows', 'elenco dei dispositivi: questa per prima, solo i campi pubblici', l);
+  ok(l.every((x, i) => !i || x.ultimoUso <= l[i - 1].ultimoUso) && l.every((x) => !isNaN(Date.parse(x.creata)) && /^\d{4}-\d\d-\d\dT/.test(x.ultimoUso)), 'dal più recente per ultimo uso, con le date nella forma consueta');
+  ok(di(s2) && di(s2).app === 'zeno' && di(s2).persistente === false && di(s3) && di(s3).persistente === false && di(s3).app === 'iris' && di(s4) && di(s4).persistente === true && l[0].persistente === true, 'app, etichetta dal browser e durata di ogni sessione', l);
+  ok(l.find((x) => x.etichetta === 'Dispositivo sconosciuto').persistente === true, 'un accesso che non dice "Resta collegato" (le app precedenti) apre una sessione persistente');
+  const t = JSON.stringify(l); ok(![s1, s2, s3, s4, S.c].some((c) => t.includes(c.token) || t.includes(impronta(c.token)) || l.some((x) => x.id === c.token)), 'l\'elenco non contiene gettoni né impronte');
+  ok(await nuovo('x').fallisce('accesso', 'accesso.sessioni') && await nuovo('x').fallisce('accesso', 'accesso.chiudiSessione', l[1].id) && await nuovo('x').fallisce('accesso', 'accesso.esciAltri'), 'dispositivi: serve l\'accesso');
+  /* connessioni in tempo reale di ogni sessione sullo stesso documento */
+  const ds = await s1.rpc('documenti.crea', 'iris', 'Sessioni'), w1 = await collega(s1, ds.id), w2 = await collega(s2, ds.id), w3 = await collega(s3, ds.id), w4 = await collega(s4, ds.id), w4b = await collega(s4, ds.id); await pausa(300);
+  ok((await B.rpc('accesso.chiudiSessione', di(s3).id)).ok === true && (await s3.rpc('accesso.utente')).id === s1.u.id && !w3.chiuso, 'nessuno chiude la sessione di un altro');
+  ok((await s1.rpc('accesso.chiudiSessione', di(s2).id)).ok === true && (await s1.rpc('accesso.chiudiSessione', 'non-esiste')).ok === true, 'sessione chiusa da un altro dispositivo'); await pausa(300);
+  ok((await s2.rpc('accesso.utente')) === null && await s2.fallisce('accesso', 'documenti.apri', ds.id) && w2.chiuso === 4401 && !w1.chiuso && !w3.chiuso && !w4.chiuso, 'la sessione chiusa non vale più e la sua connessione in tempo reale cade subito', { w2: w2.chiuso || null, w1: w1.chiuso || null });
+  ok((await s1.rpc('accesso.sessioni')).length === 4, 'la sessione chiusa esce dall\'elenco');
+  await s4.rpc('accesso.esci'); await pausa(300); ok(w4.chiuso === 4401 && w4b.chiuso === 4401 && !w1.chiuso && !w3.chiuso, 'uscire chiude tutte le connessioni di quella sessione', [w4.chiuso || null, w4b.chiuso || null]);
+  const r = await s1.rpc('accesso.esciAltri'); await pausa(300);
+  ok(r.chiuse === 2 && (await s3.rpc('accesso.utente')) === null && (await S.c.rpc('accesso.utente')) === null && w3.chiuso === 4401 && !w1.chiuso && (await s1.rpc('accesso.sessioni')).length === 1, 'esci dagli altri: restano solo questa sessione e la sua connessione', { r, w3: w3.chiuso || null, w1: w1.chiuso || null });
+  const s5 = await conPassword(S.email, S.k, true), w5 = await collega(s5, ds.id); await pausa(200); await s5.rpc('accesso.esciOvunque'); await pausa(300);
+  ok(w1.chiuso === 4401 && w5.chiuso === 4401 && (await s1.rpc('accesso.utente')) === null, 'esci ovunque: cadono tutte le sessioni e tutte le connessioni', [w1.chiuso || null, w5.chiuso || null]);
+  let rif = false; try { await s1.ws(ds.id); } catch (e) { rif = true; } ok(rif, 'con la sessione chiusa il tempo reale non si riapre'); }
+/* sessione breve: scade da sola, senza rinnovo, e con lei la connessione (in modalità prova si può chiederne una di pochi istanti) */
+{ const V = await conto('V'), v = await conPassword(V.email, V.k, { provaMs: 2500 }), lunga = await conPassword(V.email, V.k, true), dv = await v.rpc('documenti.crea', 'iris', 'Breve'), wv = await collega(v, dv.id), wl = await collega(lunga, dv.id);
+  const mia = (await v.rpc('accesso.sessioni')).find((x) => x.questa); ok(mia.persistente === false && (await v.rpc('accesso.utente')).id === v.u.id, 'sessione breve aperta', mia);
+  await pausa(1200); await v.rpc('documenti.apri', dv.id); await pausa(1800);
+  ok((await v.rpc('accesso.utente')) === null && await v.fallisce('accesso', 'documenti.apri', dv.id) && (await lunga.rpc('accesso.sessioni')).length === 2, 'la sessione breve scade da sola, anche se usata nel frattempo');
+  ok(wv.chiuso === 4401 && !wl.chiuso && (await lunga.rpc('accesso.utente')).id === v.u.id, 'alla scadenza cade anche la connessione in tempo reale; la sessione persistente resta', [wv.chiuso || null, wl.chiuso || null]); wl.close(); }
+/* anche il link dell'email rispetta "Resta collegato" e dice se c'è la password */
+{ const K = await conto('K'), k = nuovo('k', UA.mac), r = await k.rpc('accesso.inviaCodice', K.email), x = await k.rpc('accesso.verificaLink', r.linkProva, false); k.token = x.token; segreti.push(x.token);
+  ok(x.haPassword === true && x.profilo.haPassword === true && (await k.rpc('accesso.sessioni')).find((s) => s.questa).persistente === false, 'accesso con il link dell\'email: sessione breve se richiesta, con haPassword', x.haPassword);
+  /* eliminato il conto la password sparisce con lui: chi rientra con la stessa email ha un conto nuovo, senza password */
+  await K.c.rpc('profilo.elimina', K.email); ok((await k.rpc('accesso.utente')) === null && await nuovo('x').fallisce('credenziali', 'accesso.entra', K.email, K.k, true), 'conto eliminato: sessioni chiuse e password non più valida');
+  const k2 = nuovo('k2'); await k2.entra(K.email); ok(k2.x.haPassword === false && await nuovo('x').fallisce('credenziali', 'accesso.entra', K.email, K.k, true), 'rientrando con la stessa email il conto nuovo non ha password'); }
+/* una sessione aperta senza dire l'app la riceve al primo uso che la dichiara */
+{ const N = await conto('N'), n = nuovo('n', UA.mac); n.app = null; const x = await n.rpc('accesso.entra', N.email, N.k, true); n.token = x.token; ok((await N.c.rpc('accesso.sessioni')).some((s) => s.app === '' && s.etichetta === 'Safari su Mac'), 'sessione senza app dichiarata'); n.app = 'zeno'; await n.rpc('accesso.utente'); ok((await n.rpc('accesso.sessioni')).find((s) => s.questa).app === 'zeno', 'l\'app si annota al primo uso'); }
+/* al massimo 50 sessioni per persona: oltre, cade quella usata meno di recente */
+{ const M = await conto('M'); let ultimo; for (let i = 0; i < 51; i++) ultimo = await conPassword(M.email, M.k, true, UA.android); const l = await ultimo.rpc('accesso.sessioni'); ok(l.length === 50 && l.every((x) => x.etichetta === 'Chrome su Android') && (await M.c.rpc('accesso.utente')) === null, 'cinquanta sessioni per persona: la meno recente cade', l.length); }
+
+/* lasciapassare tra le app */
+const L = await conto('L'); const l1 = await conPassword(L.email, L.k, true, UA.chrome, 'iris');
+ok(await nuovo('x').fallisce('accesso', 'accesso.lasciapassare', 'zeno') && await l1.fallisce('app', 'accesso.lasciapassare', 'altro') && await l1.fallisce('app', 'accesso.lasciapassare', 'constructor') && await l1.fallisce('app', 'accesso.lasciapassare'), 'lasciapassare: serve l\'accesso e un\'app vera');
+ok(await l1.fallisce('app', 'documenti.crea', 'constructor', 'x') && await l1.fallisce('app', 'documenti.crea', 'toString', 'x'), 'i nomi speciali degli oggetti non passano per app');
+{ const g = (await l1.rpc('accesso.lasciapassare', 'zeno')).gettone; segreti.push(g); ok(typeof g === 'string' && g.length >= 40, 'lasciapassare ottenuto');
+  const fin = nuovo('x'); fin.token = g; ok((await fin.rpc('accesso.utente')) === null, 'il lasciapassare non è un gettone di sessione');
+  const z = nuovo('z', UA.iphone, 'zeno'), x = await z.rpc('accesso.usaLasciapassare', g); z.token = x.token; segreti.push(x.token);
+  ok(x.token.length >= 40 && x.token !== l1.token && x.profilo.id === l1.u.id && x.haPassword === true && Object.keys(x).sort().join() === 'haPassword,profilo,token' && (await z.rpc('accesso.utente')).id === l1.u.id, 'l\'app di arrivo apre una sessione nuova per la stessa persona', x);
+  const mia = (await z.rpc('accesso.sessioni')).find((s) => s.questa); ok(mia.app === 'zeno' && mia.etichetta === 'Safari su iPhone' && mia.persistente === true && (await l1.rpc('accesso.sessioni')).length === 3, 'sessione dell\'altra app: app di arrivo, etichetta propria, stessa durata', mia);
+  const e = await nuovo('z2', null, 'zeno').errore('accesso.usaLasciapassare', g); ok(e.codice === 'accesso' && e.stato === 401, 'il lasciapassare vale una volta sola', e.codice);
+  await z.rpc('accesso.esci'); ok((await l1.rpc('accesso.utente')).id === l1.u.id, 'uscire dall\'app di arrivo non chiude quella di partenza'); }
+{ const g = (await l1.rpc('accesso.lasciapassare', 'zeno')).gettone; segreti.push(g); ok(await nuovo('i', null, 'iris').fallisce('accesso', 'accesso.usaLasciapassare', g) && await nuovo('z', null, 'zeno').fallisce('accesso', 'accesso.usaLasciapassare', g), 'chiesto per un\'altra app: rifiutato, e intanto consumato'); }
+{ const g = (await l1.rpc('accesso.lasciapassare', 'zeno')).gettone, z = nuovo('z', null, 'zeno'); z.origine = 'https://iris.nautargo.com'; segreti.push(g); ok(await z.fallisce('accesso', 'accesso.usaLasciapassare', g), 'in produzione conta l\'origine: dal sito di iris non si usa un lasciapassare per zeno');
+  const g2 = (await l1.rpc('accesso.lasciapassare', 'zeno')).gettone, z2 = nuovo('z', null, 'zeno'); z2.origine = 'https://zeno.nautargo.com'; segreti.push(g2); ok((await z2.rpc('accesso.usaLasciapassare', g2)).profilo.id === l1.u.id, 'dal sito di zeno sì'); }
+{ const g = await Promise.all(Array.from({ length: 6 }, () => l1.rpc('accesso.lasciapassare', 'zeno'))), gg = g[0].gettone; segreti.push(...g.map((x) => x.gettone));
+  const es = await Promise.all(Array.from({ length: 6 }, () => nuovo('z', null, 'zeno').errore('accesso.usaLasciapassare', gg))); ok(es.filter((e) => !e.codice).length === 1 && es.filter((e) => e.codice === 'accesso').length === 5, 'sei usi in parallelo dello stesso lasciapassare: ne passa uno solo', es.map((e) => e.codice || 'ok'));
+  ok(await nuovo('z', null, 'zeno').fallisce('accesso', 'accesso.usaLasciapassare', 'x') && await nuovo('z', null, 'zeno').fallisce('accesso', 'accesso.usaLasciapassare') && await nuovo('z', null, 'zeno').fallisce('accesso', 'accesso.usaLasciapassare', impronta(g[1].gettone)), 'gettone sconosciuto, assente o sostituito dalla sua impronta: rifiutato'); }
+{ const breve = await conPassword(L.email, L.k, { provaMs: 2500 }, UA.chrome, 'iris'), g = (await breve.rpc('accesso.lasciapassare', 'zeno')).gettone, z = nuovo('z', UA.chrome, 'zeno'), x = await z.rpc('accesso.usaLasciapassare', g); z.token = x.token; segreti.push(g, x.token);
+  ok((await z.rpc('accesso.sessioni')).find((s) => s.questa).persistente === false, 'da una sessione breve nasce una sessione breve'); await pausa(2700);
+  ok((await z.rpc('accesso.utente')) === null && (await breve.rpc('accesso.utente')) === null, 'la sessione nata dal lasciapassare eredita la scadenza di quella di partenza'); }
+{ const via = await conPassword(L.email, L.k, true), g = (await via.rpc('accesso.lasciapassare', 'zeno')).gettone; segreti.push(g); await via.rpc('accesso.esci'); ok(await nuovo('z', null, 'zeno').fallisce('accesso', 'accesso.usaLasciapassare', g), 'chiusa la sessione di partenza, il lasciapassare non vale più'); }
+/* una sessione nata dal lasciapassare porta con sé il momento della verifica via email: entro dieci minuti si reimposta la password anche dall'altra app */
+{ const W = await conto('W'), w = nuovo('w'); await w.entra(W.email); const g = (await w.rpc('accesso.lasciapassare', 'zeno')).gettone, z = nuovo('z', null, 'zeno'); z.token = (await z.rpc('accesso.usaLasciapassare', g)).token; segreti.push(g, z.token);
+  const dopoPassword = await conPassword(W.email, W.k, true), g2 = (await dopoPassword.rpc('accesso.lasciapassare', 'zeno')).gettone, z2 = nuovo('z', null, 'zeno'); z2.token = (await z2.rpc('accesso.usaLasciapassare', g2)).token; segreti.push(g2, z2.token);
+  ok(await z2.fallisce('credenziali', 'accesso.impostaPassword', chiaveCaso()) && (await z.rpc('accesso.impostaPassword', chiaveCaso())).ok === true, 'il lasciapassare non regala il cambio di password senza quella attuale: vale la nascita della sessione di partenza'); }
+{ const fr = await conto('FR'), out = []; for (let i = 0; i < 21; i++) out.push(await fr.c.errore('accesso.lasciapassare', 'zeno')); ok(out.slice(0, 20).every((e) => !e.codice) && out[20].codice === 'attesa', 'freno per persona sulle richieste di lasciapassare', out.map((e) => e.codice || 'ok').slice(18));
+  const z = nuovo('z', null, 'zeno'), out2 = []; for (let i = 0; i < 21; i++) out2.push(await z.errore('accesso.usaLasciapassare', chiaveCaso())); ok(out2.slice(0, 20).every((e) => e.codice === 'accesso') && out2[20].codice === 'attesa', 'freno per indirizzo di rete sull\'uso dei lasciapassare', out2.map((e) => e.codice).slice(18)); }
+await pausa(Math.max(0, 30500 - (Date.now() - gScadutoIl)));
+ok(await nuovo('z', null, 'zeno').fallisce('accesso', 'accesso.usaLasciapassare', gScaduto) && (await LP.c.rpc('accesso.utente')).id === LP.c.u.id, 'dopo 30 secondi il lasciapassare è scaduto');
+
+/* nel database solo impronte: nessun gettone, chiave, lasciapassare o indirizzo provato compare in chiaro */
+{ const da = await l1.rpc('documenti.crea', 'iris', 'Aperta'), wAperta = await collega(l1, da.id), lb = await conPassword(L.email, L.k, true), wChiusa = await collega(lb, da.id); await pausa(200); wChiusa.close(); await pausa(400);
+  const out = execFileSync('npx', ['wrangler', 'd1', 'execute', 'nucleo', '--local', '--json', '--command', 'SELECT id, password FROM profili WHERE password IS NOT NULL; SELECT * FROM sessioni; SELECT * FROM lasciapassare; SELECT * FROM tentativi; SELECT * FROM collegamenti; SELECT * FROM codici; SELECT email FROM profili; SELECT chiave FROM contatori'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: Object.assign({}, process.env, { WRANGLER_SEND_METRICS: 'false' }) });
+  const [pw, ses, lp, ten, col, cod, prof, cont] = JSON.parse(out.slice(out.indexOf('['))).map((r) => r.results), tutto = JSON.stringify([pw, ses, lp, ten, col, cod, cont]);
+  ok(segreti.length > 80 && !segreti.some((x) => tutto.includes(x)), 'nessun segreto in chiaro nel database', segreti.filter((x) => tutto.includes(x)).length);
+  ok(pw.length >= 10 && pw.every((r) => /^\d+\$[0-9a-f]{32}\$[0-9a-f]{64}$/.test(r.password)) && new Set(pw.map((r) => r.password.split('$')[1])).size === pw.length, 'password: solo impronte, ognuna con il suo sale', pw.length);
+  ok(ses.length > 5 && ses.every((r) => /^[0-9a-f]{64}$/.test(r.token) && r.id && r.id !== r.token) && ses.some((r) => r.token === impronta(l1.token)) && lp.every((r) => /^[0-9a-f]{64}$/.test(r.gettone)), 'sessioni e lasciapassare: solo impronte');
+  ok(ten.length >= 4 && ten.every((r) => /^[0-9a-f]{64}$/.test(r.chiave)) && !JSON.stringify([ten, prof, cod, cont]).includes('fantasma'), 'tentativi di password: l\'indirizzo provato non resta scritto da nessuna parte');
+  const chiuse = [s1, s2, s3, s4, S.c].map((c) => impronta(c.token)); ok(!ses.some((r) => chiuse.includes(r.token)) && !col.some((r) => chiuse.includes(r.sessione)), 'delle sessioni chiuse non resta nulla, nemmeno le connessioni annotate', col.length);
+  ok(col.some((r) => r.sessione === impronta(l1.token) && r.documento === da.id) && !col.some((r) => r.sessione === impronta(lb.token)) && ses.some((r) => r.token === impronta(lb.token)), 'ogni connessione aperta è annotata per sessione e documento; chiusa la connessione, l\'annotazione sparisce', col); wAperta.close(); }
 
 console.log(passate + ' prove passate, ' + fallite + ' fallite');
 process.exit(fallite ? 1 : 0);
