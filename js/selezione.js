@@ -82,13 +82,14 @@
   };
 
   /* ---- tastiera: un solo gestore (piano 130-132) ---- */
+  /* il terzo campo dice a chi serve la riga: "ed" a chi modifica, "legge" a chi non modifica ma può copiare (il Lettore); senza, a tutti */
   I.SCORCIATOIE = [
-    ['V / H', 'Strumento Seleziona / Mano'], ['N, T, S, L, P, E, F', 'Post-it, testo, forma (ultima usata), linee, penna, gomma, cornice (attorno alla selezione, se ci sono più oggetti)'],
-    ['Ctrl+Z / Ctrl+Maiusc+Z o Ctrl+Y', 'Annulla / ripeti'], ['Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D', 'Copia, taglia, incolla, duplica'], ['Ctrl+A', 'Seleziona tutto'],
-    ['Canc o Backspace', 'Elimina (non gli oggetti bloccati)'], ['Esc', 'Deseleziona, chiude il gruppo aperto, torna a Seleziona'], ['Frecce / Maiusc+frecce', 'Sposta di 1 px / 10 px'],
-    ['Invio o F2', 'Modifica il testo'], ['Tab, mentre scrivi in un post-it', 'Post-it successivo'], ['Ctrl+Invio', 'Fine della scrittura'],
-    ['Ctrl+G / Ctrl+Maiusc+G', 'Raggruppa / separa'], ['Ctrl+Maiusc+L', 'Blocca o sblocca'], ['PagSu / PagGiù', 'Primo piano / sfondo'],
-    ['Maiusc+1 / Maiusc+2', 'Adatta allo schermo / zoom sulla selezione'], ['Ctrl++ / Ctrl+- / Ctrl+0', 'Zoom avanti / indietro / 100%'], ['Spazio premuto + trascina', 'Sposta la vista'], ['Ctrl+F', 'Cerca nella lavagna'], ['?', 'Questa finestra']
+    ['V / H', 'Strumento Seleziona / Mano', 'ed'], ['N, T, S, L, P, E, F', 'Post-it, testo, forma (ultima usata), linee, penna, gomma, cornice (attorno alla selezione, se ci sono più oggetti)', 'ed'],
+    ['Ctrl+Z / Ctrl+Maiusc+Z o Ctrl+Y', 'Annulla / ripeti', 'ed'], ['Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D', 'Copia, taglia, incolla, duplica', 'ed'], ['Ctrl+C', 'Copia', 'legge'], ['Ctrl+A', 'Seleziona tutto'],
+    ['Canc o Backspace', 'Elimina (non gli oggetti bloccati)', 'ed'], ['Esc', 'Deseleziona, chiude il gruppo aperto, torna a Seleziona', 'ed'], ['Esc', 'Deseleziona', 'sola'], ['Frecce / Maiusc+frecce', 'Sposta di 1 px / 10 px', 'ed'],
+    ['Invio o F2', 'Modifica il testo', 'ed'], ['Tab, mentre scrivi in un post-it', 'Post-it successivo', 'ed'], ['Ctrl+Invio', 'Fine della scrittura', 'ed'],
+    ['Ctrl+G / Ctrl+Maiusc+G', 'Raggruppa / separa', 'ed'], ['Ctrl+Maiusc+L', 'Blocca o sblocca', 'ed'], ['PagSu / PagGiù', 'Primo piano / sfondo', 'ed'],
+    ['Maiusc+1 / Maiusc+2', 'Adatta allo schermo / zoom sulla selezione'], ['Ctrl++ / Ctrl+- / Ctrl+0', 'Zoom avanti / indietro / 100%'], ['Spazio premuto + trascina', 'Sposta la vista', 'ed'], ['Trascina', 'Sposta la vista', 'sola'], ['Ctrl+F', 'Cerca nella lavagna'], ['?', 'Questa finestra']
   ];
   I.fuocoInCampo = () => { const a = document.activeElement || {}; return /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || '') || a.isContentEditable; };
   I.tastiera = (api) => (e) => {

@@ -407,9 +407,10 @@
       ogg = ogg.map((o) => { const n = Object.assign({}, o, { x: o.x - x0, y: o.y - y0 }); delete n.voti; return n; });
       await I.salvaMioTemplate({ id: U.uid(), nome: nome.trim(), creato: U.ora(), oggetti: ogg, connettori: c.connettori.filter((e) => ids.has(e.da) && ids.has(e.a)) }); UI.toast('Template salvato in "I miei template"');
     };
+    const scorciatoie = () => I.mostraScorciatoie({ ed, copia: puoEsportare });
     const commentaSel = () => { if (puoCommentare && selId.length) { setPann('commenti'); setFocus({ id: selId[0], nuovo: true }); } };
     const api = {
-      ed, puoCommentare, puoCopiare: puoEsportare, M, docId, io, annulla: () => M.um.undo(), ripeti: () => M.um.redo(), selezionaTutto, duplica, raggruppa: () => I.raggruppa(M, selId), separa: () => I.separa(M, selId), bloccaSblocca, cerca: () => setPann('cerca'), zoom, adatta, scorciatoie: I.mostraScorciatoie, esc,
+      ed, puoCommentare, puoCopiare: puoEsportare, M, docId, io, annulla: () => M.um.undo(), ripeti: () => M.um.redo(), selezionaTutto, duplica, raggruppa: () => I.raggruppa(M, selId), separa: () => I.separa(M, selId), bloccaSblocca, cerca: () => setPann('cerca'), zoom, adatta, scorciatoie, esc,
       modificaTesto, ordine: (av) => I.ordina(M, selId, av), haSelezione: () => selId.length > 0, muovi, fermaSegui, strumento: (s) => { if (s === 'seleziona' || s === 'mano' || ed) setStrumento(s); }, aggiungi: (t) => (t === 'cornice' ? aggiungiCornice() : aggiungi(t)), linea: () => creaLinea('dritta'), simili,
       haAppunti: () => !!I.leggiAppunti(), copia: () => copia(false), taglia: () => copia(true), incolla: () => incollaInterno(), commenta: commentaSel, elimina: () => elimina(selId), inGruppo: () => selOgg.some((n) => n.data.gruppo), nSel: () => selOgg.length, tuttiBloccati: () => selOgg.length > 0 && selOgg.every((n) => n.data.bloccato),
       allinea: (m) => I.allinea(M, selId, m), distribuisci: (a) => I.distribuisci(M, selId, a), griglia: () => I.disponiInGriglia(M, selId), colora: (k) => M.azione(() => selOgg.forEach((n) => { if (n.data.colore && !n.data.bloccato && ['postit', 'forma'].includes(n.type)) M.oggetti.aggiorna(n.id, { colore: k }); })),
@@ -516,7 +517,7 @@
       { testo: 'Mostra i cursori degli altri', ico: 'eye', attiva: mostraCursori, fai: () => { I.salvaPref('cursori', !mostraCursori); setMostraCursori(!mostraCursori); } }, { testo: 'Mostra gli autori dei post-it', ico: 'user', attiva: mostraAutori, fai: () => { I.salvaPref('autori', !mostraAutori); setMostraAutori(!mostraAutori); } },
       { testo: 'Suoni del timer', ico: 'timer', attiva: suoni, fai: () => { I.salvaPref('suoni', !suoni); setSuoni(!suoni); } }, { testo: 'Navigazione con il trackpad', ico: 'hand', attiva: nav === 'trackpad', fai: () => { const n = nav === 'mouse' ? 'trackpad' : 'mouse'; I.salvaPref('navigazione', n); setNav(n); } },
       D.modo === 'prova' && !osp ? { testo: 'Simula collaboratori (prova)', ico: 'users', attiva: simula, fai: () => setSimula(!simula) } : null, '-',
-      { testo: 'Adatta allo schermo', ico: 'fit', fai: () => adatta(false) }, { testo: 'Scorciatoie da tastiera', ico: 'keyboard', fai: I.mostraScorciatoie }].filter(Boolean));
+      { testo: 'Adatta allo schermo', ico: 'fit', fai: () => adatta(false) }, { testo: 'Scorciatoie da tastiera', ico: 'keyboard', fai: scorciatoie }].filter(Boolean));
     useEffect(() => {
       if (!simula) { if (I.simula) I.simula.ferma(); return; }
       const avvia = () => I.simula.avvia({ vista: vistaAttuale, visibili: () => { const v = vistaAttuale(); return M.oggetti.tutti().filter((o) => o.tipo !== 'ancora' && o.x < v.x + v.w && o.x + o.w > v.x && o.y < v.y + v.h && o.y + o.h > v.y).map((o) => o.id); } });
@@ -573,7 +574,7 @@
         snapToGrid=${griglia} snapGrid=${GRID}>
         ${griglia ? html`<${Background} gap=${20} size=${1.2} />` : null}
         ${mappa ? html`<${MiniMap} pannable=${true} zoomable=${true} nodeColor=${(n) => n.data.colore || '#C9D1D3'} />` : null}
-        <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie: I.mostraScorciatoie }} pannCornici=${pann === 'cornici'} />
+        <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie }} pannCornici=${pann === 'cornici'} />
         <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} guide=${guide} lampo=${lampo} vaiDa=${vaiDa} />
         ${pennaAttiva ? html`<${ViewportPortal}><svg className="pen-anteprima" style=${{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}><path ref=${anteprima} d="" fill="none" style=${{ stroke: I.vivo(pen.colore) }} strokeWidth=${strumento === 'evid' ? 16 : pen.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${strumento === 'evid' ? 0.35 : 1} /></svg><//>` : null}
         ${barraUna ? html`<${I.BarraOggetto} n=${sel[0]} a=${{ duplica, elimina: () => elimina(selId), blocca: (s) => I.blocca(M, selId, s), azzeraRisposte: api.azzeraRisposte, menuAltro }} />` : null}

@@ -52,5 +52,6 @@
       <div className="plista">${ris.map((r, i) => html`<button key=${r.id} className=${'pvoto' + (i === k ? ' on' : '')} onClick=${() => vaiA(i)}><span className="chip">${r.nome}</span><span className="pv-t">${r.testo.slice(0, 50)}</span></button>`)}</div></aside>`;
   };
 
-  I.mostraScorciatoie = () => UI.modale('<h2>Scorciatoie da tastiera</h2><table class="scort">' + I.SCORCIATOIE.map((r) => '<tr><th>' + U.esc(r[0]) + '</th><td>' + U.esc(r[1]) + '</td></tr>').join('') + '</table>', { classe: 'media' });
+  /* solo le scorciatoie che la persona può usare: tutte a chi modifica; a chi non modifica quelle per guardare, più la copia se può esportare */
+  I.mostraScorciatoie = (puo) => UI.modale('<h2>Scorciatoie da tastiera</h2><table class="scort">' + I.SCORCIATOIE.filter((r) => !r[2] || (r[2] === 'ed' ? puo.ed : r[2] === 'sola' ? !puo.ed : !puo.ed && puo.copia)).map((r) => '<tr><th>' + U.esc(r[0]) + '</th><td>' + U.esc(r[1]) + '</td></tr>').join('') + '</table>', { classe: 'media' });
 })(window.N = window.N || {});
