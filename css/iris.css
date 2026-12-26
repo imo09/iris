@@ -206,6 +206,7 @@
 .tp-det { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; } .tp-grande { max-width: 640px; aspect-ratio: 640 / 380; background: var(--sup2); border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; }
 .tp-var { display: flex; gap: 10px; flex-wrap: wrap; } .tp-var button { width: 160px; border: 2px solid var(--line2); background: none; border-radius: 10px; padding: 4px; cursor: pointer; color: var(--fg); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: left; } .tp-var button.on { border-color: var(--acc); background: var(--accb); }
 .tp-mio .btn { align-self: flex-start; }
+.tp-es { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 18px 0 0; padding-top: 10px; border-top: 1px solid var(--line2); font-size: 14px; } .tp-es .btn { padding: 0 6px; font-size: 14px; }
 .tp-home { display: flex; flex-direction: column; gap: 6px; } .tp-home-t { display: flex; justify-content: space-between; align-items: center; } .tp-home-t .sez { margin: 0; }
 .tp-home-l { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; } .tp-picc { flex: 0 0 200px; } .tp-picc .tp-pv { aspect-ratio: 200 / 120; }
 /* benvenuto a home vuota: partenze grandi ed esempio completo su richiesta */

@@ -15,7 +15,9 @@
     try { await N.KV.set('ianteprima:' + id, I.anteprima(c, 160, 100)); } catch (e) { /* */ }
   }
 
-  function sceltaNuovo() { return I.scegliTemplate({ modo: 'nuova' }); }
+  /* l'esempio completo si chiede dal benvenuto o dal fondo della finestra dei template: in entrambi i casi è questa chiamata */
+  const ESEMPIO = 'Vetrina di iris', apriEsempio = () => N.Shell.nuovo({ titolo: ESEMPIO, esempio: true });
+  function sceltaNuovo() { return I.scegliTemplate({ modo: 'nuova', esempio: apriEsempio }); }
   const contenutoDa = (scelta) => (scelta && scelta.contenuto && (scelta.contenuto.oggetti || []).length ? I.istanzia(scelta.contenuto, 0, 0, U.uid, { contenitore: scelta.cornice ? scelta.nomeCornice : undefined }) : null);
 
   /* home: template in evidenza (K1) e anteprime delle lavagne (K2) */
@@ -30,14 +32,13 @@
       try {
         if (b.hasAttribute('data-tutti')) await Shell.nuovo();
         else if (b.hasAttribute('data-vuota')) await Shell.nuovo({ titolo: 'Senza titolo' });
-        else if (b.hasAttribute('data-esempio')) { const testo = b.innerHTML; b.disabled = true; b.textContent = 'Creo l\'esempio...'; try { await Shell.nuovo({ titolo: ESEMPIO, esempio: true }); } finally { if (b.isConnected) { b.disabled = false; b.innerHTML = testo; } } }
+        else if (b.hasAttribute('data-esempio')) { const testo = b.innerHTML; b.disabled = true; b.textContent = 'Creo l\'esempio...'; try { await apriEsempio(); } finally { if (b.isConnected) { b.disabled = false; b.innerHTML = testo; } } }
         else { const t = I.trovaTemplate(b.dataset.f, b.dataset.v); await Shell.nuovo({ titolo: t.famiglia.nome, famiglia: t.famiglia.id, variante: t.variante.id, contenuto: t.variante.fai(), cornice: I.pref('tplCornice', true), nomeCornice: t.famiglia.nome }); }
       } finally { occupato = false; }
     };
   }
   /* benvenuto: a home vuota (nessuna lavagna propria o condivisa) la striscia dei template lascia il posto a partenze grandi e
      all'esempio completo, che nasce solo quando lo si chiede. I clic li raccoglie il gestore di introHome */
-  const ESEMPIO = 'Vetrina di iris';
   function benvenuto(el) {
     const dove = U.$('#intro-home', el); if (!dove) return;
     dove.innerHTML = '<section class="bv" aria-labelledby="bv-t"><div class="bv-testa"><h2 id="bv-t">Da dove vuoi partire?</h2><p class="muted">Parti da un foglio bianco o da un template: lo spazio è infinito e puoi sempre cambiare idea.</p></div>' +

@@ -75,10 +75,30 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     vero(await p.locator('.bv').isVisible() && await p.getByRole('button', { name: 'Apri un esempio completo' }).isEnabled(), 'il benvenuto resta, con il pulsante di nuovo attivo');
     await p.evaluate(() => { N.D.file.carica = N.D.file.__carica; }); await p.getByRole('button', { name: 'Apri un esempio completo' }).click(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); uguali((await mie(p)).join(), 'Vetrina di iris', 'al secondo tentativo nasce'); await p.context().close();
   });
+  await prova('esempio completo dalla finestra dei template: si ritrova con la pagina iniziale non vuota, nasce una volta sola, non compare dentro una lavagna', async () => {
+    const p = await contoNuovo('sara@esempio.it'); await p.waitForSelector('.bv'); await p.locator('.bv-p', { hasText: 'Lavagna vuota' }).click(); await p.waitForSelector('.lav .suggerimento', { timeout: 15000 });
+    await p.locator('.strumenti').getByRole('button', { name: 'Template' }).click(); await p.waitForSelector('.modale.grande .tp-sch'); uguali(await p.locator('.modale [data-esempio]').count(), 0, 'voce dell\'esempio dentro una lavagna'); await p.keyboard.press('Escape');
+    await aCasa(p); await p.waitForSelector('.dcard'); uguali(await p.locator('.bv').count(), 0, 'benvenuto con una lavagna in elenco');
+    await p.locator('.tp-home').getByRole('button', { name: 'Tutti i template' }).click(); await p.waitForSelector('.modale.grande .tp-es'); const voce = p.locator('.modale [data-esempio]');
+    vero((await p.locator('.modale .tp-main > *').last().getAttribute('class')).includes('tp-es'), 'la voce non è in fondo all\'elenco'); uguali((await voce.innerText()).trim(), 'Apri un esempio completo', 'testo della voce');
+    /* se la creazione non riesce l'errore si vede, non resta nulla a metà e la finestra torna pronta */
+    await p.evaluate(() => { N.D.file.__carica = N.D.file.carica; N.D.file.carica = async () => { throw Object.assign(new Error('Spazio esaurito (prova)'), { codice: 'spazio' }); }; });
+    await voce.scrollIntoViewIfNeeded(); await voce.click(); await p.waitForSelector('#toasts .toast.bad'); await attendi(async () => (await voce.isEnabled()) && (await voce.innerText()).trim() === 'Apri un esempio completo', 'voce di nuovo attiva'); uguali((await mie(p)).join(), 'Senza titolo', 'lavagna a metà rimasta');
+    await p.evaluate(() => { N.D.file.carica = N.D.file.__carica; }); await p.keyboard.press('Escape'); await attendi(async () => (await p.locator('.modale').count()) === 0, 'finestra chiusa');
+    /* da "Nuova lavagna", con due clic: una sola vetrina, di chi la chiede */
+    await p.getByRole('button', { name: 'Nuova lavagna' }).click(); await p.waitForSelector('.modale.grande .tp-es'); await p.locator('.modale [data-esempio]').scrollIntoViewIfNeeded(); await p.locator('.modale [data-esempio]').dblclick();
+    await p.waitForSelector('.react-flow__node', { timeout: 20000 }); await p.waitForTimeout(600); uguali(await p.locator('.modale').count(), 0, 'finestra rimasta aperta sopra la lavagna'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Vetrina di iris', 'titolo');
+    uguali((await mie(p)).sort().join(), 'Senza titolo,Vetrina di iris', 'una sola vetrina, anche con due clic');
+    const r = await p.evaluate(async () => { const io = N.Shell.utente.id, x = await N.Shell.cfg.esportaContenuto(N.Shell.doc), c = x.contenuto; return { io, postit: c.oggetti.filter((o) => o.tipo === 'postit').length, altrui: c.oggetti.filter((o) => (o.tipo === 'postit' ? o.autore !== io : o.autore != null)).length, voti: Object.keys(c.voti), commenti: x.commenti.map((k) => k.autore) }; });
+    vero(r.postit > 20 && r.altrui === 0 && r.voti.every((k) => k.endsWith('|' + r.io)) && r.commenti.join() === r.io, 'autori della vetrina: ' + JSON.stringify(r)); await p.context().close();
+  });
   await prova('benvenuto su telefono a 360 e tema scuro: tutto dentro lo schermo, l\'esempio si apre', async () => {
     const p = await contoNuovo('rita@esempio.it', { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, colorScheme: 'dark' }); await p.waitForSelector('.bv'); uguali(await p.evaluate(() => document.documentElement.dataset.tema), 'scuro', 'tema');
     vero(await p.evaluate(() => document.documentElement.scrollWidth) <= 360, 'la pagina scorre di lato'); for (const q of await p.locator('.bv, .bv-p, .bv .btn, .bv-es').all()) { const r = await q.boundingBox(); vero(r && r.x >= 0 && r.x + r.width <= 360.5 && r.width > 100, 'fuori dallo schermo: ' + JSON.stringify(r)); }
     for (const q of await p.locator('.bv .btn').all()) vero((await q.boundingBox()).height >= 38, 'pulsante basso per il dito');
+    await p.locator('.bv').getByRole('button', { name: 'Tutti i template' }).tap(); await p.waitForSelector('.modale.grande .tp-es'); await p.locator('.modale [data-esempio]').scrollIntoViewIfNeeded();
+    for (const q of [p.locator('.modale .tp-es'), p.locator('.modale [data-esempio]')]) { const r = await q.boundingBox(); vero(r && r.x >= 0 && r.x + r.width <= 360.5 && r.height >= 38, 'voce dell\'esempio nella finestra dei template: ' + JSON.stringify(r)); }
+    await p.locator('.modale [aria-label=Chiudi]').tap(); await attendi(async () => (await p.locator('.modale').count()) === 0, 'finestra chiusa');
     await p.getByRole('button', { name: 'Apri un esempio completo' }).tap(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); uguali(await p.locator('.strumenti').count(), 1, 'barra strumenti'); await p.context().close();
   });
 
