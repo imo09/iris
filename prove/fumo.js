@@ -13,7 +13,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   const dati = (p) => p.evaluate(() => 1);
   const avvisi = async (p) => (await p.locator('#toasts').innerText().catch(() => '')).replace(/\n/g, ' ');
   const ctx = await nuovoCtx(); /* utente Simo, scheda principale */
-  const s = await entra(ctx, 'Proprietario');
+  const s = await entra(ctx, 'Admin');
 
   console.log('Accesso e ruoli');
   await prova('home: 4 lavagne di esempio e template in evidenza', async () => { uguali(await s.locator('.dcard').count(), 4, 'lavagne'); uguali(await s.locator('.tp-picc').count(), 6, 'schede template'); });
@@ -58,7 +58,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   await prova('esempio completo: nasce solo su richiesta, una volta sola, e chi lo chiede è l\'unico autore', async () => {
     const p = await contoNuovo('olga@esempio.it'); await p.waitForSelector('.bv'); uguali((await mie(p)).join(), '', 'prima della richiesta non esiste');
     await p.getByRole('button', { name: 'Apri un esempio completo' }).dblclick(); await p.waitForSelector('.react-flow__node', { timeout: 20000 }); await p.waitForTimeout(600);
-    uguali((await mie(p)).join(), 'Vetrina di iris', 'una sola lavagna, anche con due clic'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Vetrina di iris', 'titolo'); vero((await p.locator('.chip.ruolo').innerText()).includes('Proprietario'), 'è di chi l\'ha chiesta');
+    uguali((await mie(p)).join(), 'Vetrina di iris', 'una sola lavagna, anche con due clic'); uguali(await p.evaluate(() => N.Shell.doc.titolo), 'Vetrina di iris', 'titolo'); vero((await p.locator('.chip.ruolo').innerText()).includes('Admin'), 'è di chi l\'ha chiesta');
     const r = await p.evaluate(async () => { const io = N.Shell.utente.id, d = N.Shell.doc, x = await N.Shell.cfg.esportaContenuto(d), c = x.contenuto, pi = c.oggetti.filter((o) => o.tipo === 'postit');
       return { io, oggetti: c.oggetti.length, postit: pi.length, altrui: c.oggetti.filter((o) => (o.tipo === 'postit' ? o.autore !== io : o.autore != null)).length, voti: Object.keys(c.voti), risposte: Object.keys(c.risposte), file: Object.keys(x.file).length, commenti: x.commenti.map((k) => k.autore), membri: (await N.D.condivisione.membri(d.id)).map((m) => m.utente) }; });
     vero(r.oggetti > 80 && r.postit > 20, 'vetrina incompleta: ' + r.oggetti + ' oggetti, ' + r.postit + ' post-it'); uguali(r.altrui, 0, 'oggetti con un altro autore');
@@ -315,7 +315,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   const archi = (p) => p.locator('.react-flow__edge').count();
   const selezionati = (p) => p.locator('.react-flow__node.selected').count();
   const cr = await nuovoCtx(); await cr.grantPermissions(['clipboard-read', 'clipboard-write']);
-  const r = await entra(cr, 'Proprietario', 'Retrospettiva di ottobre'); await r.keyboard.press('Shift+1'); await r.waitForTimeout(400);
+  const r = await entra(cr, 'Admin', 'Retrospettiva di ottobre'); await r.keyboard.press('Shift+1'); await r.waitForTimeout(400);
   const clicNodo = (p, id) => p.locator('.react-flow__node[data-id=' + id + ']').click({ position: { x: 15, y: 15 } });
   const menuAltro = async (p, voce) => { await p.locator('.barra-ogg').getByRole('button', { name: 'Altro' }).click(); await p.locator('.pop').getByText(voce, { exact: true }).click(); await p.waitForTimeout(300); };
 
@@ -383,7 +383,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   console.log('Telefono e temi');
   await prova('telefono 360 e 390: banda della votazione, timer e presentazione stanno nello schermo', async () => {
     for (const larg of [360, 390]) {
-      const c3 = await nuovoCtx({ viewport: { width: larg, height: larg === 360 ? 640 : 844 }, hasTouch: true, isMobile: true }), p = await entra(c3, 'Proprietario', 'Nomi per la nuova app');
+      const c3 = await nuovoCtx({ viewport: { width: larg, height: larg === 360 ? 640 : 844 }, hasTouch: true, isMobile: true }), p = await entra(c3, 'Admin', 'Nomi per la nuova app');
       const dentro = async (sel, nome) => { const q = await p.locator(sel).boundingBox(); vero(q && q.x >= 0 && q.x + q.width <= larg + 0.5, nome + ' fuori dallo schermo a ' + larg + ': ' + JSON.stringify(q)); return q; };
       await p.getByRole('button', { name: 'Timer' }).tap(); await dentro('.tpanel', 'pannello del timer'); vero(await p.locator('.tpanel .btn', { hasText: '1 min' }).isVisible(), 'pulsante 1 min'); await p.getByRole('button', { name: 'Timer' }).tap();
       await p.locator('.azlav .btn', { has: p.locator('.ic') }).first().tap(); if (await p.locator('.pann').count()) await p.locator('.pann .btn', { hasText: 'Nuova votazione' }).tap(); await p.getByRole('button', { name: 'Avvia votazione' }).tap(); await p.waitForSelector('.bvoto');
@@ -395,18 +395,18 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     }
   });
   await prova('lavagna vuota: il suggerimento propone l\'azione; alla chiusura l\'anteprima arriva nella pagina iniziale', async () => {
-    const c3 = await nuovoCtx({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true }), p = await entra(c3, 'Proprietario');
+    const c3 = await nuovoCtx({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true }), p = await entra(c3, 'Admin');
     await p.evaluate(() => window.N.Shell.nuovo({ titolo: 'Vuota di prova' })); await p.waitForSelector('.suggerimento'); vero(/Tocca due volte/.test(await p.locator('.suggerimento').innerText()), 'testo per il tocco'); const q = await p.locator('.suggerimento').boundingBox(); vero(q.width > 220 && q.x >= 0 && q.x + q.width <= 360, 'riquadro: ' + JSON.stringify(q));
     await p.locator('.suggerimento .btn').tap(); await p.waitForSelector('textarea.tmod'); await p.keyboard.type('Prima idea'); await p.locator('.react-flow__pane').tap({ position: { x: 30, y: 150 } }); await p.waitForTimeout(300); uguali(await p.locator('.suggerimento').count(), 0, 'suggerimento tolto');
     await p.evaluate(() => { location.hash = '#/'; }); await p.waitForSelector('.home'); await attendi(async () => (await p.locator('.dcard', { hasText: 'Vuota di prova' }).locator('.conanteprima img').count()) === 1, 'anteprima nella pagina iniziale'); await c3.close();
   });
   await prova('tema scuro: inchiostro e linee si schiariscono, il dato salvato non cambia', async () => {
-    const c3 = await nuovoCtx({ colorScheme: 'dark' }), p = await entra(c3, 'Proprietario', 'Nomi per la nuova app');
+    const c3 = await nuovoCtx({ colorScheme: 'dark' }), p = await entra(c3, 'Admin', 'Nomi per la nuova app');
     const lum = (rgb) => { const m = rgb.match(/\d+/g).map(Number); return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255; };
     const v = await p.evaluate(() => ({ tratto: getComputedStyle(document.querySelector('.react-flow__edge[data-id=c2] .react-flow__edge-path')).stroke, fondo: getComputedStyle(document.querySelector('.lav')).backgroundColor }));
     vero(lum(v.tratto) - lum(v.fondo) > 0.5, 'linea color inchiostro poco leggibile sul fondo scuro: ' + JSON.stringify(v));
     const salvato = await p.evaluate(async () => { const x = await window.N.D.iris.apri('i5-nomi'), c = window.N.I.modello(x.doc, { senzaUndo: true }).connettori.leggi('c2').colore; x.chiudi(); return c; }); uguali(salvato, '#16232E', 'colore salvato');
-    const c4 = await nuovoCtx(), q = await entra(c4, 'Proprietario', 'Nomi per la nuova app'), chiaro = await q.evaluate(() => getComputedStyle(document.querySelector('.react-flow__edge[data-id=c2] .react-flow__edge-path')).stroke); vero(lum(chiaro) < 0.2, 'nel tema chiaro resta inchiostro: ' + chiaro); await c3.close(); await c4.close();
+    const c4 = await nuovoCtx(), q = await entra(c4, 'Admin', 'Nomi per la nuova app'), chiaro = await q.evaluate(() => getComputedStyle(document.querySelector('.react-flow__edge[data-id=c2] .react-flow__edge-path')).stroke); vero(lum(chiaro) < 0.2, 'nel tema chiaro resta inchiostro: ' + chiaro); await c3.close(); await c4.close();
   });
 
   console.log('Sicurezza');

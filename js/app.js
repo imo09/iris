@@ -170,7 +170,7 @@
     app: 'iris', nome: 'iris', versioneSemina: '0.5', aiutoHome: 'lavagne', guida: I.GUIDA, motto: 'Una lavagna semplice per pensare insieme, anche a distanza.', logo: LOGO, icoDoc: ICO_DOC,
     titoloHome: 'Lavagne', nuovo: 'Nuova lavagna', vuoto: 'Nessuna lavagna. Creane una con "Nuova lavagna".',
     profiliProva: [
-      { ruolo: 'proprietario', utente: 'p-simo', icona: 'star', desc: 'Crea lavagne, modifica, invita e gestisce i ruoli' },
+      { ruolo: 'admin', utente: 'p-simo', icona: 'star', desc: 'Crea lavagne, modifica, invita e gestisce i ruoli' },
       { ruolo: 'editor', utente: 'p-giulia', icona: 'edit', desc: 'Modifica le lavagne, vota e commenta' },
       { ruolo: 'lettore', utente: 'p-marco', icona: 'eye', desc: 'Guarda, commenta ed esporta, senza modificare' }
     ],
