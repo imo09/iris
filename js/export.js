@@ -66,10 +66,10 @@
     const dentroDi = (o) => cornici.slice().reverse().find((f) => I.dentro(f, o)), ordine = (a, b) => a.y - b.y || a.x - b.x;
     return cornici.map((f) => ({ cornice: f, postit: post.filter((o) => dentroDi(o) === f).sort(ordine) })).concat([{ cornice: null, postit: post.filter((o) => !dentroDi(o)).sort(ordine) }]).filter((g) => g.postit.length);
   };
-  /* post-it in CSV: cornice, testo, colore, voti, autore (piano J7) */
+  /* post-it in CSV: cornice, testo, colore, voti, autore (piano J7). I testi li scrivono anche gli altri: nessuno arriva al foglio di calcolo come formula */
   I.esportaCsv = async (M, voti, info) => {
     const nomeColore = (c) => (Object.keys(I.COLORI).find((k) => I.COLORI[k].toLowerCase() === String(c).toLowerCase()) || c), righe = [['Cornice', 'Testo', 'Colore', 'Voti', 'Autore']];
-    I.postitPerCornice(M).forEach((g) => g.postit.forEach((o) => righe.push([g.cornice ? g.cornice.testo || '' : '', o.testo || '', nomeColore(o.colore), (voti[o.id] || []).length, o.autore ? N.Shell.nome(o.autore) : ''])));
+    I.postitPerCornice(M).forEach((g) => g.postit.forEach((o) => righe.push([g.cornice ? g.cornice.testo || '' : '', o.testo || '', nomeColore(o.colore), (voti[o.id] || []).length, o.autore ? N.Shell.nome(o.autore) : ''].map((v) => (typeof v === 'string' ? U.csvSicuro(v) : v)))));
     if (righe.length === 1) return UI.toast('Non ci sono post-it da esportare');
     if (await I.consegna(U.csvScrivi(righe), nomeFile(info, 'post-it') + '.csv', 'text/csv;charset=utf-8') === 'scaricato') UI.toast((righe.length - 1) + ' post-it esportati');
   };
