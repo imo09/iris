@@ -441,7 +441,7 @@ const API = {
   /* dispositivi collegati: le sessioni aperte della persona, dalla più recente per ultimo uso. Mai il gettone né la sua impronta */
   'accesso.sessioni': async (c) => {
     const u = await devoEssere(c), adesso = Date.now(), data = (ms) => new Date(ms).toISOString();
-    return (await tutti(c.env, 'SELECT id, app, etichetta, creato, visto, persistente FROM sessioni WHERE utente = ? AND scade > ?', u.id, adesso))
+    return (await tutti(c.env, 'SELECT id, app, etichetta, creato, visto, persistente FROM sessioni WHERE utente = ? AND scade > ? ORDER BY visto DESC, creato DESC, id', u.id, adesso))
       .map((x) => ({ id: x.id, app: x.app, etichetta: x.etichetta || 'Dispositivo sconosciuto', creata: data(x.creato), ultimoUso: data(x.id === c.s.id ? adesso : x.visto), questa: x.id === c.s.id, persistente: !!x.persistente }))
       .sort((a, b) => a.ultimoUso < b.ultimoUso ? 1 : a.ultimoUso > b.ultimoUso ? -1 : 0);
   },
@@ -510,17 +510,17 @@ const API = {
     if (!u) {
       /* l'ospite vede nome e immagine dei soli collaboratori del documento che sta leggendo, mai le email */
       if (c.token || !c.lettura) return o; const g = await ospite(c);
-      (await tutti(c.env, 'SELECT id, nome, avatar FROM profili WHERE id = (SELECT proprietario FROM documenti WHERE id = ?1) OR id IN (SELECT utente FROM membri WHERE documento = ?1)', g.doc)).forEach((p) => { o[p.id] = { id: p.id, nome: p.nome || 'Utente', avatar: p.avatar || null }; });
+      (await tutti(c.env, 'SELECT id, nome, avatar FROM profili WHERE id = (SELECT proprietario FROM documenti WHERE id = ?1) OR id IN (SELECT utente FROM membri WHERE documento = ?1) ORDER BY id', g.doc)).forEach((p) => { o[p.id] = { id: p.id, nome: p.nome || 'Utente', avatar: p.avatar || null }; });
       if (!Array.isArray(ids)) return o; const out = {}; ids.filter((x) => typeof x === 'string').slice(0, 90).forEach((id) => { if (ha(o, id)) out[id] = o[id]; }); return out;
     }
     /* l'email si vede solo per sé, per i propri contatti e per le persone dei documenti di cui si è Admin; degli altri collaboratori solo nome e immagine */
     const AMMINISTRO = '(SELECT id FROM documenti WHERE proprietario = ?1 UNION SELECT documento FROM membri WHERE utente = ?1 AND ruolo = \'admin\')';
-    const noti = await tutti(c.env, 'SELECT id, email, nome, avatar, (id = ?1 OR email IN (SELECT email FROM contatti WHERE proprietario = ?1) OR id IN (SELECT utente FROM membri WHERE documento IN ' + AMMINISTRO + ') OR id IN (SELECT proprietario FROM documenti WHERE id IN ' + AMMINISTRO + ')) AS vedo FROM profili WHERE id = ?1 OR id IN (SELECT proprietario FROM documenti WHERE id IN ' + MIEI + ') OR id IN (SELECT utente FROM membri WHERE documento IN ' + MIEI + ') OR email IN (SELECT email FROM contatti WHERE proprietario = ?1)', u.id);
+    const noti = await tutti(c.env, 'SELECT id, email, nome, avatar, (id = ?1 OR email IN (SELECT email FROM contatti WHERE proprietario = ?1) OR id IN (SELECT utente FROM membri WHERE documento IN ' + AMMINISTRO + ') OR id IN (SELECT proprietario FROM documenti WHERE id IN ' + AMMINISTRO + ')) AS vedo FROM profili WHERE id = ?1 OR id IN (SELECT proprietario FROM documenti WHERE id IN ' + MIEI + ') OR id IN (SELECT utente FROM membri WHERE documento IN ' + MIEI + ') OR email IN (SELECT email FROM contatti WHERE proprietario = ?1) ORDER BY id', u.id);
     noti.forEach((p) => { o[p.id] = p.vedo ? { id: p.id, nome: p.nome || p.email, email: p.email, avatar: p.avatar || null } : { id: p.id, nome: p.nome || 'Utente', avatar: p.avatar || null }; });
     if (!Array.isArray(ids)) return o;
     ids = ids.filter((x) => typeof x === 'string').slice(0, 90);
     const altri = ids.filter((id) => !o[id]), out = {};
-    if (altri.length) (await tutti(c.env, 'SELECT id, nome, avatar FROM profili WHERE id IN (' + altri.map(() => '?').join(',') + ')', ...altri)).forEach((p) => { o[p.id] = { id: p.id, nome: p.nome || 'Utente', avatar: p.avatar || null }; });
+    if (altri.length) (await tutti(c.env, 'SELECT id, nome, avatar FROM profili WHERE id IN (' + altri.map(() => '?').join(',') + ') ORDER BY id', ...altri)).forEach((p) => { o[p.id] = { id: p.id, nome: p.nome || 'Utente', avatar: p.avatar || null }; });
     ids.forEach((id) => { if (o[id]) out[id] = o[id]; });
     return out;
   },
@@ -545,8 +545,8 @@ const API = {
   'documenti.elenca': async (c, app) => {
     const u = await devoEssere(c), filtro = 'd.app = ?2 AND (d.proprietario = ?1 OR m.utente IS NOT NULL)', unione = 'FROM documenti d LEFT JOIN membri m ON m.documento = d.id AND m.utente = ?1 WHERE ' + filtro;
     const [docs, mem] = await c.env.DB.batch([
-      c.env.DB.prepare('SELECT d.*, m.ruolo AS m_ruolo ' + unione + ' ORDER BY d.modificato DESC').bind(u.id, String(app)),
-      c.env.DB.prepare('SELECT x.documento, x.utente FROM membri x WHERE x.documento IN (SELECT d.id ' + unione + ')').bind(u.id, String(app))
+      c.env.DB.prepare('SELECT d.*, m.ruolo AS m_ruolo ' + unione + ' ORDER BY d.modificato DESC, d.id').bind(u.id, String(app)),
+      c.env.DB.prepare('SELECT x.documento, x.utente FROM membri x WHERE x.documento IN (SELECT d.id ' + unione + ') ORDER BY x.dal, x.rowid').bind(u.id, String(app))
     ]);
     const perDoc = {}; mem.results.forEach((m) => { (perDoc[m.documento] = perDoc[m.documento] || []).push(m.utente); });
     return docs.results.filter((d) => d.proprietario === u.id || livello(d.m_ruolo) >= 0).map((d) => Object.assign(documento(d, d.proprietario === u.id ? 'admin' : d.m_ruolo, u.id), { membri: [d.proprietario].concat(perDoc[d.id] || []) }));
@@ -811,19 +811,20 @@ const API = {
   },
   'zeno.mie': async (c) => {
     const u = await devoEssere(c);
-    const docs = await tutti(c.env, 'SELECT d.id, d.titolo FROM documenti d LEFT JOIN membri m ON m.documento = d.id AND m.utente = ?1 WHERE d.app = \'zeno\' AND d.eliminato IS NULL AND (d.proprietario = ?1 OR m.utente IS NOT NULL) ORDER BY d.modificato DESC LIMIT 40', u.id);
+    const docs = await tutti(c.env, 'SELECT d.id, d.titolo FROM documenti d LEFT JOIN membri m ON m.documento = d.id AND m.utente = ?1 WHERE d.app = \'zeno\' AND d.eliminato IS NULL AND (d.proprietario = ?1 OR m.utente IS NOT NULL) ORDER BY d.modificato DESC, d.id LIMIT 40', u.id);
     /* una board che non risponde non toglie le attività delle altre */
     return (await Promise.allSettled(docs.map((d) => stanza(c.env, d.id).zMie(u.id, d.id, d.titolo)))).flatMap((x) => x.status === 'fulfilled' ? x.value : []);
   },
   'zeno.avanzamento': async (c, id) => { const { d } = await legge(c, id); return stanza(c.env, d.id).zAvanzamento(); },
   'zeno.importa': async (c, id, b) => { const { d } = await scrive(c, id, 'admin'); esito(await stanza(c.env, d.id).zImporta(b, c.tab)); await tocca(c, d.id); },
-  'zeno.viste': async (c, boardId) => { const u = await devoEssere(c); return (await tutti(c.env, 'SELECT v FROM viste WHERE utente = ? AND board = ?', u.id, String(boardId))).map((r) => JSON.parse(r.v)); },
+  /* le viste salvate tornano nell'ordine in cui sono state salvate, come nell'adattatore locale: una vista salvata di nuovo va in fondo */
+  'zeno.viste': async (c, boardId) => { const u = await devoEssere(c); return (await tutti(c.env, 'SELECT v FROM viste WHERE utente = ? AND board = ? ORDER BY rowid', u.id, String(boardId))).map((r) => JSON.parse(r.v)); },
   'zeno.salvaVista': async (c, v) => {
     if (!v || !chiave(v.id) || !chiave(v.board)) throw new Err('vista', 'Vista non valida');
     const { u } = await serve(c, v.board, 'lettore');
     const t = JSON.stringify(v); if (t.length > 20000) throw new Err('peso', 'Vista troppo grande');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM viste WHERE utente = ? AND id <> ?', u.id, v.id)).n >= CFG.visteMax) throw new Err('limite', 'Hai raggiunto il numero massimo di viste salvate');
-    await fai(c.env, 'INSERT INTO viste (utente, id, board, v) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(utente, id) DO UPDATE SET board = ?3, v = ?4', u.id, v.id, v.board, t);
+    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM viste WHERE utente = ? AND id = ?').bind(u.id, v.id), c.env.DB.prepare('INSERT INTO viste (utente, id, board, v) VALUES (?, ?, ?, ?)').bind(u.id, v.id, v.board, t)]);
   },
   'zeno.eliminaVista': async (c, id) => { const u = await devoEssere(c); await fai(c.env, 'DELETE FROM viste WHERE utente = ? AND id = ?', u.id, String(id)); },
 
@@ -998,7 +999,7 @@ export class Documento extends DurableObject {
   board() {
     if (this.b) return this.b;
     const b = vuotaZ();
-    for (const r of this.sql.exec('SELECT tab, id, v FROM z')) { if (b[r.tab]) b[r.tab][r.id] = JSON.parse(r.v); }
+    for (const r of this.sql.exec('SELECT tab, id, v FROM z ORDER BY tab, id')) { if (b[r.tab]) b[r.tab][r.id] = JSON.parse(r.v); }
     b.storico = this.sql.exec('SELECT v FROM storico ORDER BY n').toArray().map((r) => JSON.parse(r.v));
     return (this.b = b);
   }
@@ -1100,7 +1101,7 @@ export class Documento extends DurableObject {
     const v = this.sql.exec('SELECT id, il, da, nota, automatica FROM versioni WHERE id = ?', vid).toArray()[0]; if (!v) return null;
     return Object.assign(v, { automatica: !!v.automatica, stato: JSON.parse(this.leggi('v:' + vid, true) || 'null') });
   }
-  irisCommenti() { return this.sql.exec('SELECT v FROM commenti').toArray().map((r) => JSON.parse(r.v)).filter((c) => !c.eliminato).sort((a, b) => String(a.il).localeCompare(String(b.il))); }
+  irisCommenti() { return this.sql.exec('SELECT v FROM commenti ORDER BY id').toArray().map((r) => JSON.parse(r.v)).filter((c) => !c.eliminato).sort((a, b) => String(a.il).localeCompare(String(b.il))); }
   irisCommenta(chi, oggetto, t, tab) {
     if (!t) return null;
     const c = { id: uid(), oggetto, testo: t, autore: chi, il: ora(), risolto: false };

@@ -81,7 +81,7 @@ Le chiamate sono `POST /rpc` con `{ f, a, app, tab }` e `Authorization: Bearer <
    Errori ricorrenti: `permesso` (la regola lo vieta), `ruolo`, `email`, `esiste`, `limite`, `attesa`, `assente`, `cestino`, `spenta`, `link`, `scaduto`.
 6. **Inviti senza accesso**: `invito.leggi(token)`, `invito.codice(token)`, `invito.entra(token, codice, richiesta, resta)`; token sconosciuto o invito ritirato: `link`.
 7. **Master**: `master.documenti(ricerca, pagina)`, `master.registro(doc)`; per chi non è master: `permesso`.
-8. **Contenuto**: `file.*`, `zeno.*`, `iris.*`, `rubrica.*`, `profilo.*` come nella 0.6, con i ruoli nuovi.
+8. **Contenuto**: `file.*`, `zeno.*`, `iris.*`, `rubrica.*`, `profilo.*` come nella 0.6, con i ruoli nuovi. Gli elenchi hanno sempre un ordine esplicito: le viste salvate di zeno (`zeno.viste`) tornano nell'ordine in cui sono state salvate, e una vista salvata di nuovo va in fondo, come nell'adattatore locale.
 
 ## Configurazione
 
@@ -106,7 +106,7 @@ Le chiamate sono `POST /rpc` con `{ f, a, app, tab }` e `Authorization: Bearer <
 
 ## Prove
 
-1. `node prove/server.mjs` (in questa cartella, con il server locale acceso): 339 controlli con il master di prova in `.dev.vars`, 321 con la variabile `MASTER` vuota (le due configurazioni provano cose diverse: vanno lanciate entrambe). Coprono accesso con codice e password, blocco, sessioni e dispositivi, lasciapassare, ruoli e ogni loro divieto, cessione, inviti via email e loro limiti, lettura con il link e riservatezza dell'ospite, tempo reale, registro, master, file, zeno, iris, dati ostili, cestino, eliminazione del conto. L'ultimo gruppo legge il database locale con wrangler e controlla che non contenga segreti in chiaro. Dura circa un minuto.
+1. `node prove/server.mjs` (in questa cartella, con il server locale acceso): 342 controlli con il master di prova in `.dev.vars`, 324 con la variabile `MASTER` vuota (le due configurazioni provano cose diverse: vanno lanciate entrambe). Coprono accesso con codice e password, blocco, sessioni e dispositivi, lasciapassare, ruoli e ogni loro divieto, cessione, inviti via email e loro limiti, lettura con il link e riservatezza dell'ospite, tempo reale, registro, master, file, zeno, iris, dati ostili, cestino, eliminazione del conto. L'ultimo gruppo legge il database locale con wrangler e controlla che non contenga segreti in chiaro. Dura circa un minuto.
 2. `node prove/migrazione.mjs` (in questa cartella, anche a server spento): 13 controlli sulla migrazione 0.7. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati, applica la migrazione e controlla che i dati siano intatti, che la struttura sia quella di `schema.sql` da zero e che il Worker della 0.6 possa ancora scriverci.
 3. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
 
