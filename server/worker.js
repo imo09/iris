@@ -476,7 +476,7 @@ const MIEI = '(SELECT id FROM documenti WHERE proprietario = ?1 UNION SELECT doc
    Un legame unisce una lavagna (o un suo oggetto) a una board (o a un suo elemento). Non apre nessun accesso: chi non può aprire uno dei due
    documenti continua a non poterlo aprire, e dei legami vede soltanto che esistono, senza il titolo dell'altro documento.
    Per ogni tipo: se vuole l'oggetto e l'elemento (1 sì, 0 no, 2 facoltativo) e il ruolo minimo sulla lavagna e sulla board per crearlo */
-const TIPI_LEGAME = { postit: [1, 1, 'editor', 'editor'], voto: [1, 1, 'editor', 'editor'], scheda: [1, 2, 'editor', 'lettore'], lavagna: [0, 2, 'lettore', 'editor'], coppia: [0, 0, 'editor', 'editor'] };
+const TIPI_LEGAME = { postit: [1, 1, 'editor', 'editor'], voto: [1, 1, 'editor', 'editor'], scheda: [1, 2, 'editor', 'lettore'], lavagna: [0, 2, 'editor', 'editor'], coppia: [0, 0, 'editor', 'editor'] };
 const presenza = (v, regola) => regola === 2 || !!v === !!regola;
 /* i legami che rispettano una condizione, con i due documenti e il ruolo che la persona (?1) ha su ciascuno */
 const legamiDove = (env, uid, cond, ...p) => tutti(env, 'SELECT g.*, l.titolo AS l_titolo, l.eliminato AS l_eliminato, l.modificato AS l_modificato, CASE WHEN l.proprietario = ?1 THEN \'admin\' ELSE ml.ruolo END AS l_ruolo, b.titolo AS b_titolo, b.eliminato AS b_eliminato, b.modificato AS b_modificato, CASE WHEN b.proprietario = ?1 THEN \'admin\' ELSE mb.ruolo END AS b_ruolo ' +
@@ -961,8 +961,8 @@ const API = {
     if (!ops || ops.length > CFG.opsMax) throw new Err('ops', 'Operazioni non valide');
     const x = await stanza(c.env, d.id).zApplica(u.id, r, ops, c.tab);
     if (x.applicate) await tocca(c, d.id);
-    /* un elemento (o un gruppo) eliminato o ripristinato sospende o riprende i suoi legami: se non riesce ora, lo sistema la prossima lettura */
-    if (x.applicate && ops.some((o) => o && o.t === 'agg' && (o.tab === 'elementi' || o.tab === 'gruppi') && o.dati && typeof o.dati === 'object' && ha(o.dati, 'eliminato'))) { try { await aggiornaSospesi(c.env, d.id); } catch (e) { console.error('sospesi', e && e.name); } }
+    /* un elemento (o un gruppo) eliminato o ripristinato sospende o riprende i suoi legami; se non riesce si riprova una volta */
+    if (x.applicate && ops.some((o) => o && o.t === 'agg' && (o.tab === 'elementi' || o.tab === 'gruppi') && o.dati && typeof o.dati === 'object' && ha(o.dati, 'eliminato'))) { try { await aggiornaSospesi(c.env, d.id).catch(() => aggiornaSospesi(c.env, d.id)); } catch (e) { console.error('sospesi', e && e.name); } }
     return x.esito;
   },
   'zeno.mie': async (c) => {
@@ -1006,6 +1006,8 @@ const API = {
     const el = Array.from(new Set(lista.map((x) => x.elemento).filter(Boolean)));
     if (el.length && (await stanza(c.env, b.d.id).zVivi(el)).length !== el.length) throw new Err('assente', 'L\'elemento non è più nella board');
     if ((await uno(c.env, 'SELECT MAX((SELECT COUNT(*) FROM legami WHERE lavagna = ?1), (SELECT COUNT(*) FROM legami WHERE board = ?2)) AS n', l.d.id, b.d.id)).n + lista.length > CFG.legamiMax) throw new Err('limite', 'Troppi collegamenti su questo documento');
+    /* una lavagna finita nel cestino non occupa il posto: lo lascia a quella nuova */
+    if (tipo === 'lavagna') await fai(c.env, 'DELETE FROM legami WHERE tipo = \'lavagna\' AND board = ? AND elemento = ? AND lavagna IN (SELECT id FROM documenti WHERE eliminato IS NOT NULL)', b.d.id, lista[0].elemento);
     const x = await tutti(c.env, 'INSERT OR IGNORE INTO legami (id, tipo, lavagna, oggetto, board, elemento, chi, il) SELECT json_extract(value, \'$.id\'), ?2, ?3, json_extract(value, \'$.oggetto\'), ?4, json_extract(value, \'$.elemento\'), ?5, ?6 FROM json_each(?1) RETURNING id', JSON.stringify(lista), tipo, l.d.id, b.d.id, l.u.id, ora());
     if (!x.length) throw new Err('esiste', tipo === 'lavagna' ? 'C\'è già una lavagna collegata' : 'È già collegato');
     await avvisaDoc(c, [l.d.id, b.d.id], 'legami');
@@ -1049,7 +1051,7 @@ const API = {
     mem.forEach((m) => { if (livello(m.ruolo) >= 0) metti(m.documento, m.utente, m.ruolo); }); prop.forEach((d) => metti(d.documento, d.utente, 'admin'));
     const ruolo = (chi, doc) => (dentro.get(chi) || new Map()).get(doc), out = new Map(), posso = (doc) => livello(docs.get(doc).mio) >= livello('editor');
     /* da: il documento di partenza, da cui viene il ruolo proposto (al massimo Editor) */
-    const avviso = (tipo, chi, doc, da, perche) => { const k = chi + '|' + doc; if (chi === u.id || out.has(k) || ruolo(chi, doc) || !posso(doc)) return; out.set(k, { tipo, persona: chi, documento: doc, da, ruolo: meno(ruolo(chi, da) || 'lettore', 'editor'), perche }); };
+    const avviso = (tipo, chi, doc, da, perche) => { const k = chi + '|' + doc; if (chi === u.id || out.has(k) || !dentro.has(chi) || ruolo(chi, doc) || !posso(doc)) return; out.set(k, { tipo, persona: chi, documento: doc, da, ruolo: meno(ruolo(chi, da) || 'lettore', 'editor'), perche }); };
     /* chi è assegnato agli elementi collegati lo sa la board */
     const perBoard = new Map(); l.forEach((g) => { if (g.elemento && g.tipo !== 'scheda') { if (!perBoard.has(g.board)) perBoard.set(g.board, []); perBoard.get(g.board).push(g); } });
     await Promise.allSettled(Array.from(perBoard).slice(0, CFG.legamiBoard).map(async ([board, lista]) => {

@@ -50,6 +50,15 @@ let l1;
   await A.rpc('documenti.elimina', L2.id); ok((await A.rpc('legami.tutti')).legami.length === 4, 'un documento nel cestino esce dai gruppi');
   ok(await A.no('cestino', 'legami.crea', 'coppia', L2.id, Z.id, []), 'nel cestino non si collega nulla'); await A.rpc('documenti.distruggi', L2.id); ok((await A.rpc('legami.documento', Z.id)).length === 4, 'eliminato per sempre: i suoi legami cadono'); }
 
+console.log('Lavagna nel cestino, ruoli per la lavagna di un elemento');
+{ const D = await A.rpc('documenti.crea', 'zeno', 'Prove'), L3 = await A.rpc('documenti.crea', 'iris', 'Prima'), L4 = await A.rpc('documenti.crea', 'iris', 'Seconda'), LB = await B.rpc('documenti.crea', 'iris', 'Di Bruno'), ZB = await B.rpc('documenti.crea', 'zeno', 'Board di Bruno');
+  await A.rpc('zeno.applica', D.id, [crea('gruppi', { id: 'k1', nome: 'G', ordine: 1 }), crea('colonne', { id: 'kc', nome: 'Owner', tipo: 'persona', ordine: 1 }), crea('elementi', { id: 'k2', gruppo: 'k1', nome: 'Voce', ordine: 1 })]);
+  await A.rpc('legami.crea', 'lavagna', L3.id, D.id, [{ elemento: 'k2' }]); await A.rpc('documenti.elimina', L3.id); ok((await A.rpc('legami.crea', 'lavagna', L4.id, D.id, [{ elemento: 'k2' }])).length === 1 && (await A.rpc('legami.documento', D.id)).length === 1, 'una lavagna nel cestino lascia il posto a quella nuova');
+  await B.rpc('condivisione.invita', LB.id, C.email, 'lettore'); const ZC = await C.rpc('documenti.crea', 'zeno', 'Board di Carla'); ok(await C.no('permesso', 'legami.crea', 'lavagna', LB.id, ZC.id, []) && (await B.rpc('legami.crea', 'lavagna', LB.id, ZB.id, [])).length === 1, 'un Lettore non attacca le sue board a una lavagna altrui');
+  /* un owner che non sta in nessuno dei documenti collegati non si può invitare da qui: niente avviso a vuoto */
+  await A.rpc('condivisione.invita', D.id, X.email, 'lettore'); await A.rpc('zeno.applica', D.id, [cella('k2', 'kc', [X.id])]); ok((await A.rpc('accessi.avvisi', D.id)).some((a) => a.persona.id === X.id && a.tipo === 'serve'), 'owner nella board: avviso'); await A.rpc('condivisione.rimuovi', D.id, X.id); ok(!(await A.rpc('accessi.avvisi', D.id)).some((a) => a.persona.id === X.id), 'owner uscito da tutti i documenti: nessun avviso');
+  for (const [c, d] of [[A, L3], [A, L4], [A, D], [B, LB], [B, ZB], [C, ZC]]) { try { await c.rpc('documenti.elimina', d.id); } catch (e) { /* già nel cestino */ } await c.rpc('documenti.distruggi', d.id); } }
+
 console.log('Elementi eliminati');
 { await A.rpc('zeno.applica', Z.id, [{ t: 'agg', tab: 'elementi', id: 'e1', dati: { eliminato: '2026-01-01' } }]);
   const di = async (o) => (await A.rpc('legami.documento', L.id)).find((x) => x.oggetto === o); ok((await di('o1')).sospeso && !(await di('o2')).sospeso && (await A.rpc('legami.tutti')).legami.length === 3, 'elemento eliminato: il legame si sospende');

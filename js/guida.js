@@ -12,7 +12,7 @@
       serve: 'Aggiungere oggetti alla lavagna e muoversi.',
       come: 'Con Seleziona trascini sul vuoto per selezionare; per spostare la vista tieni premuta la barra spaziatrice, usa il tasto destro o lo strumento Mano. Il doppio clic sul vuoto crea un post-it. Invio modifica l\'oggetto selezionato; mentre scrivi in un post-it, Tab crea il successivo.',
       opzioni: 'Ogni strumento ha una lettera: V, H, N, T, S, L, P, E, F. Premi ? per l\'elenco completo. Ctrl+C, Ctrl+X e Ctrl+V funzionano anche da e verso altre app.',
-      attenzione: 'Annulla e Ripeti valgono per le tue modifiche, non per quelle degli altri. Quando elimini più oggetti insieme, l\'avviso in basso offre subito Annulla. Un testo incollato più lungo di 2.000 caratteri viene accorciato, e l\'app lo dice.' },
+      attenzione: 'Annulla e Ripeti valgono per le tue modifiche, non per quelle degli altri. Quando colleghi un post-it a zeno, ciò che hai fatto prima non si annulla più: il post-it e la sua attività restano insieme. Quando elimini più oggetti insieme, l\'avviso in basso offre subito Annulla. Un testo incollato più lungo di 2.000 caratteri viene accorciato, e l\'app lo dice.' },
     { id: 'connettori', titolo: 'Linee e connettori', breve: 'Collega gli oggetti o disegna linee libere, con tipo, estremità, stile, spessore e colore.',
       serve: 'Mostrare relazioni, flussi e dipendenze.',
       come: 'Trascina da un pallino sul bordo di un oggetto verso un altro oggetto, oppure nel vuoto per una linea libera. Se rilasci la linea sopra un oggetto, sceglie da sola il lato più vicino. Un clic su un pallino crea un oggetto uguale già collegato. Seleziona la linea per cambiarne l\'aspetto; trascina un\'estremità per riagganciarla.',

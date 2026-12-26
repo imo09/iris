@@ -13,6 +13,9 @@
   /* il nome di un'attività sta su una riga: gli a capo del post-it diventano spazi (il post-it li tiene finché il nome non cambia in zeno) */
   const unaRiga = Zn.unaRiga = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
   const NOME_MAX = 200, breve = (t, n) => (t.length > n ? t.slice(0, n - 3).trim() + '...' : t);
+    /* il testo di un oggetto come nome di un'attività: una riga, al massimo 200 caratteri. È l'unico modo in cui i due si confrontano: un testo più
+     lungo del nome non è "diverso" finché l'attività non cambia nome */
+  const nomeDa = Zn.nomeDa = (t) => breve(unaRiga(t), NOME_MAX);
   const voce = (n, uno, tanti) => (n === 1 ? '1 ' + uno : n + ' ' + tanti);
   const carico = {};
   /* il catalogo dei modelli di zeno si carica solo quando serve creare una board */
@@ -37,7 +40,7 @@
       const io = inCorso[b] = { ancora: false }, giro = giri[b] || 0;
       io.p = (async () => {
         try { const r = await D.zeno.schede(b, Array.from(u), U.oggi()); if ((giri[b] || 0) !== giro) io.ancora = true; else schede[b] = r; }
-        catch (e) { if (e.codice === 'permesso' || e.codice === 'assente') schede[b] = { chiuso: true, id: b }; else if (!schede[b]) schede[b] = { lontano: true, id: b }; /* senza rete resta ciò che si sapeva */ }
+        catch (e) { if (e.codice === 'permesso' || e.codice === 'assente') schede[b] = { chiuso: true, id: b, perso: e.codice === 'assente' }; else if (!schede[b]) schede[b] = { lontano: true, id: b }; /* senza rete resta ciò che si sapeva */ }
         delete inCorso[b]; if (!vivo) return; mostra(); ascolti(); if (io.ancora) return segna(b, 150); testi(b);
       })();
       return io.p;
@@ -45,7 +48,7 @@
     /* il testo segue l'attività: chi modifica la lavagna e può leggere la board lo riporta nel post-it, che così lo mostra a tutti */
     function testi(b) {
       const s = schede[b]; if (!ed || !s || !s.elementi || s.eliminato || !conn.allineata()) return;
-      const l = M.oggetti.tutti().filter((o) => o.zeno && o.zeno.legame && o.zeno.board === b && TESTO.includes(o.tipo) && !inVolo.has(o.id) && s.elementi[o.zeno.elemento] && unaRiga(o.testo).slice(0, NOME_MAX) !== unaRiga(s.elementi[o.zeno.elemento].nome).slice(0, NOME_MAX));
+      const l = M.oggetti.tutti().filter((o) => o.zeno && o.zeno.legame && o.zeno.board === b && TESTO.includes(o.tipo) && !inVolo.has(o.id) && s.elementi[o.zeno.elemento] && nomeDa(o.testo) !== nomeDa(s.elementi[o.zeno.elemento].nome));
       if (l.length) scrivi(() => l.forEach((o) => M.oggetti.aggiorna(o.id, { testo: s.elementi[o.zeno.elemento].nome })));
     }
     /* canali in tempo reale: per le prime board; le altre si rileggono al ritorno sulla scheda e a intervalli */
@@ -56,7 +59,7 @@
     }
     const viste = () => { const u = usi(); u.forEach((el, b) => { const s = schede[b]; if (!s || s.lontano || (s.elementi && Array.from(el).some((e) => !U.ha(s.elementi, e)))) segna(b, 60); }); ascolti(); };
     const tutte = () => usi().forEach((_, b) => segna(b, 60));
-    async function rileggiLegami() { try { const l = await D.legami.documento(docId); if (!vivo) return; legami = l; mostra(); viste(); } catch (e) { /* si riprova al prossimo avviso */ } }
+    async function rileggiLegami() { try { const l = await D.legami.documento(docId); if (!vivo) return; legami = l; mostra(); viste(); const vivi = new Set(l.map((g) => g.id)); if (ed && !tSistema && M.oggetti.tutti().some((o) => o.zeno && o.zeno.legame && !vivi.has(o.zeno.legame))) dopo(null, 1500); } catch (e) { /* si riprova al prossimo avviso */ } }
     /* mette d'accordo lavagna e legami: dopo una versione ripristinata, una copia, un Annulla, un'eliminazione dal telefono di un altro.
        toccati: gli oggetti cambiati da qui (il loro legame si toglie subito); per gli altri si aspetta un minuto, che l'oggetto arrivi */
     async function sistema(toccati) {
@@ -66,7 +69,8 @@
       const orfani = miei.filter((g) => !M.oggetti.ha(g.oggetto) && ((toccati && toccati.has(g.oggetto)) || Date.now() - Date.parse(g.il) > 60000)).map((g) => g.id);
       const senza = M.oggetti.tutti().filter((o) => o.zeno && o.zeno.legame && !per.has(o.id)); for (const b of new Set(senza.map((o) => o.zeno.board))) await leggi(b); if (!vivo) return;
       scrivi(() => {
-        senza.forEach((o) => { const s = schede[o.zeno.board]; if (!s || !s.elementi || !U.ha(s.elementi, o.zeno.elemento)) return; M.oggetti.aggiorna(o.id, { zeno: Object.assign({ board: o.zeno.board, elemento: o.zeno.elemento }, s.elementi[o.zeno.elemento] ? {} : { via: true }) }); });
+        /* l'elenco dei legami comprende anche quelli verso board che non si possono aprire: chi non c'è è davvero sciolto, e il testo torna libero */
+        senza.forEach((o) => { const x = M.oggetti.leggi(o.id), s = schede[o.zeno.board]; if (!x || !x.zeno || x.zeno.legame !== o.zeno.legame) return; const via = !!s && (s.perso || (!!s.elementi && s.elementi[o.zeno.elemento] === null)); M.oggetti.aggiorna(o.id, { zeno: Object.assign({ board: o.zeno.board, elemento: o.zeno.elemento }, via ? { via: true } : {}) }); });
         miei.forEach((g) => { const o = M.oggetti.leggi(g.oggetto); if (o && g.tipo !== 'scheda' && (!o.zeno || o.zeno.legame !== g.id)) M.oggetti.aggiorna(o.id, { zeno: Object.assign({}, o.zeno, { board: g.board.id, elemento: g.elemento, legame: g.id, via: undefined }) }); });
       });
       /* ogni scheda viva ha il suo legame: lo ottiene appena nasce, o quando torna con Annulla o Incolla */
@@ -75,16 +79,17 @@
       if (orfani.length) try { await D.legami.togli(orfani); } catch (e) { /* restano: si riprova alla prossima apertura */ }
       if (vivo) await rileggiLegami(); return creati;
     }
-    let daToccare = null; const dopo = (ids, ms) => { if (ids) { daToccare = daToccare || new Set(); ids.forEach((x) => daToccare.add(x)); } clearTimeout(tSistema); tSistema = setTimeout(() => { const t = daToccare; daToccare = null; sistema(t).catch((e) => console.warn(e)); }, ms || 1200); };
+    let daToccare = null; const dopo = (ids, ms) => { if (ids) { daToccare = daToccare || new Set(); ids.forEach((x) => daToccare.add(x)); } clearTimeout(tSistema); tSistema = setTimeout(() => { tSistema = 0; const t = daToccare; daToccare = null; sistema(t).catch((e) => console.warn(e)); }, ms || 1200); };
     const m = {
       schede, get legami() { return legami || []; }, leggi, rileggi: tutte, sistema: () => dopo(null, 50),
       scheda: (o) => (o && o.zeno && schede[o.zeno.board]) || null,
       /* l'attività di un oggetto collegato c'è ancora? undefined: non lo si sa */
-      attiva(o) { const s = m.scheda(o); return !o || !o.zeno || !o.zeno.legame || !s || !s.elementi ? undefined : s.eliminato ? null : s.elementi[o.zeno.elemento]; },
+      attiva(o) { const s = m.scheda(o); return !o || !o.zeno || !o.zeno.legame || !s ? undefined : s.perso ? null : !s.elementi ? undefined : s.eliminato ? null : s.elementi[o.zeno.elemento]; },
       /* vero se il testo di questo oggetto non si può cambiare qui: dice perché, e se manca l'accesso offre di chiederlo */
       fermo(id) {
         const o = M.oggetti.leggi(id); if (!o || !o.zeno || !o.zeno.legame || !TESTO.includes(o.tipo)) return false; const s = m.scheda(o);
         if (!s || s.lontano) { UI.toast('Il testo è quello dell\'attività in zeno, che ora non si raggiunge: riprova tra poco', 'bad'); segna(o.zeno.board, 0); return true; }
+        if (s.perso) return false;
         if (s.chiuso) { D.accessi.segna(o.zeno.board).catch(() => { /* */ }); N.Insieme.senzaAccesso(o.zeno.board, 'zeno', 'Il testo di questo oggetto è quello di un\'attività in una board di zeno a cui non hai accesso: per cambiarlo serve il ruolo Editor in quella board.'); return true; }
         if (s.eliminato || s.elementi[o.zeno.elemento] === null) return false;
         if (s.ruolo === 'lettore') { UI.toast('Il testo è quello dell\'attività in zeno: per cambiarlo serve il ruolo Editor nella board "' + s.titolo + '"'); return true; }
@@ -92,11 +97,16 @@
       },
       /* scrivere nel post-it collegato è scrivere il nome dell'attività: vince l'ultima modifica. Se zeno non la accetta il testo torna com'era */
       async testo(id, nuovo) {
-        const o = M.oggetti.leggi(id); if (!o) return; const nome = unaRiga(nuovo).slice(0, NOME_MAX), b = o.zeno.board, prima = o.testo;
+        const o = M.oggetti.leggi(id); if (!o) return; const nome = nomeDa(nuovo), b = o.zeno.board, prima = o.testo;
         if (!nome) return void UI.toast('Un post-it collegato ha sempre un testo: è il nome dell\'attività in zeno');
         inVolo.set(id, 1); scrivi(() => M.oggetti.aggiorna(id, { testo: nuovo }));
-        try { const r = await D.zeno.applica(b, [{ t: 'agg', tab: 'elementi', id: o.zeno.elemento, dati: { nome } }]); if ((r.rifiutate || []).length) throw new Error(r.rifiutate[0].motivo || 'zeno non ha accettato la modifica'); }
-        catch (e) { if ((M.oggetti.leggi(id) || {}).testo === nuovo) scrivi(() => M.oggetti.aggiorna(id, { testo: prima })); if (e.codice === 'permesso') D.accessi.segna(b).catch(() => { /* */ }); UI.errore(e); }
+        try {
+          /* il nome di un'attività è corto: un testo più lungo resta intero sul post-it e, se la descrizione è libera, anche lì */
+          const tutto = nuovo.trim(), dati = { nome }; if (unaRiga(tutto).length > NOME_MAX) { const e = (await D.zeno.carica(b)).elementi[o.zeno.elemento] || {}, d = String(e.descrizione || '').trim(); if (!d || d === prima.trim()) dati.descrizione = tutto; else UI.toast('In zeno il nome è accorciato a ' + NOME_MAX + ' caratteri: il testo intero resta su questa lavagna finché il nome non cambia in zeno'); }
+          const r = await D.zeno.applica(b, [{ t: 'agg', tab: 'elementi', id: o.zeno.elemento, dati }]); if ((r.rifiutate || []).length) throw new Error(r.rifiutate[0].motivo || 'zeno non ha accettato la modifica');
+        } catch (e) { if ((M.oggetti.leggi(id) || {}).testo === nuovo) scrivi(() => M.oggetti.aggiorna(id, { testo: prima })); if (e.codice === 'permesso') D.accessi.segna(b).catch(() => { /* */ });
+          /* senza rete ciò che si è scritto non si butta: l'avviso resta e permette di riprovare */
+          if (e.codice === 'rete') UI.toast('Testo non salvato: zeno non si raggiunge', 'bad', { testo: 'Riprova', fai: () => { const x = M.oggetti.leggi(id); if (vivo && x && m.attiva(x)) m.testo(id, nuovo); } }, { durata: 60 }); else UI.errore(e); }
         giri[b] = (giri[b] || 0) + 1; inVolo.delete(id); segna(b, 0);
       },
       /* toglie il legame: il post-it resta com'è adesso, con la sola traccia dell'attività (o senza, se sta per sparire) */
@@ -110,9 +120,12 @@
         const l = ids.map((id) => M.oggetti.leggi(id)).filter((o) => o && o.zeno && o.zeno.legame), per = {}; l.forEach((o) => { (per[o.zeno.board] = per[o.zeno.board] || []).push(o.zeno.elemento); });
         for (const b of Object.keys(per)) { const r = await D.zeno.applica(b, per[b].map((id) => ({ t: 'agg', tab: 'elementi', id, dati: { eliminato: U.ora() } }))); if ((r.rifiutate || []).length) throw new Error(r.rifiutate[0].motivo || 'zeno non ha accettato l\'eliminazione'); }
       },
-      collegato(coppie) { scrivi(() => coppie.forEach((c) => { if (M.oggetti.ha(c.oggetto)) M.oggetti.aggiorna(c.oggetto, { zeno: Object.assign({ board: c.board, elemento: c.elemento }, c.legame ? { legame: c.legame } : {}) }); })); rileggiLegami(); },
+      /* di alcuni oggetti, come sono adesso, quelli che si possono ancora mandare: nel frattempo un altro può averli collegati o eliminati */
+      liberi: (voci) => voci.map((y) => Object.assign({}, y, { o: M.oggetti.leggi(y.o.id) })).filter((y) => y.o && !legato(m, y.o)),
+      /* un collegamento esce dalla storia di Annulla: tornare a prima toglierebbe il post-it e lascerebbe l'attività in zeno */
+      collegato(coppie) { const legate = coppie.some((c) => c.legame); scrivi(() => coppie.forEach((c) => { const o = M.oggetti.leggi(c.oggetto); if (o && (c.legame || !legato(m, o))) M.oggetti.aggiorna(c.oggetto, { zeno: Object.assign({ board: c.board, elemento: c.elemento }, c.legame ? { legame: c.legame } : {}) }); })); if (legate && M.um) M.um.clear(); rileggiLegami(); dopo(null, 1500); },
       avvia() {
-        staccare.push(D.on((x) => { if (!x || N.Sync.offline) return; if (x.cosa === 'zeno' && x.doc !== docId && usi().has(x.doc)) segna(x.doc); else if (x.cosa === 'legami' && (!x.doc || x.doc === docId)) { rileggiLegami(); Object.keys(schede).forEach((b) => { if (schede[b].chiuso) segna(b); }); /* un accesso appena dato apre le schede chiuse */ } }));
+        staccare.push(D.on((x) => { if (!x || N.Sync.offline) return; if (['zeno', 'membri', 'documenti'].includes(x.cosa) && x.doc && x.doc !== docId && usi().has(x.doc)) segna(x.doc); else if (x.cosa === 'legami' && (!x.doc || x.doc === docId)) { rileggiLegami(); Object.keys(schede).forEach((b) => { if (schede[b].chiuso) segna(b); }); /* un accesso appena dato apre le schede chiuse */ } }));
         staccare.push(M.oggetti.ascolta((ids, origine) => {
           if (origine === 'legame') return viste(); if (origine === 'locale') return; let serve = false, mia = origine === 'azione' || origine === M.um; ids.forEach((id) => { const o = M.oggetti.leggi(id); if (!o || o.tipo === 'scheda' || o.zeno) serve = true; if (o && o.zeno && o.zeno.legame && !inVolo.has(id)) segna(o.zeno.board, 600); });
           if (serve) { viste(); if (mia && ed) { const l = Array.from(ids).filter((id) => { const o = M.oggetti.leggi(id); return o ? o.tipo === 'scheda' || !!o.zeno : (legami || []).some((g) => g.oggetto === id); }); if (l.length) dopo(l); } }
@@ -137,9 +150,9 @@
   const Persone = ({ ids, px }) => html`<span className="zow">${ids.slice(0, 3).map((u) => html`<span key=${u} title=${N.Shell.nome(u)} dangerouslySetInnerHTML=${{ __html: UI.avatar(I.persona(u), px) }} />`)}${ids.length > 3 ? html`<small>+${ids.length - 3}</small>` : null}</span>`;
   I.SegnoZeno = ({ data }) => {
     const c = useContext(I.Ctx), v = useContext(I.CtxVivo), z = data.zeno; if (!z) return null;
-    const b = z.legame ? (v.schede || {})[z.board] : null, e = b && b.elementi ? b.elementi[z.elemento] : undefined, via = z.via || e === null || (b && b.eliminato);
+    const b = z.legame ? (v.schede || {})[z.board] : null, e = b && b.elementi ? b.elementi[z.elemento] : undefined, via = z.via || e === null || (b && (b.eliminato || b.perso));
     if (via) return html`<span className="zseg"><span className="zs via">${b && b.eliminato ? 'board nel cestino' : 'attività eliminata'}</span></span>`;
-    const segno = c.ospite || !N.Shell.collegate() ? html`<span className="zs">in zeno</span>` : b && b.chiuso ? html`<button className="zs nodrag nopan" title="Non hai accesso alla board" onClick=${(ev) => { ev.stopPropagation(); N.Insieme.senzaAccesso(z.board, 'zeno'); }}>in zeno</button>`
+    const segno = c.ospite || !N.Shell.collegate() ? html`<span className="zs">in zeno</span>` : b && b.chiuso && !b.perso ? html`<button className="zs nodrag nopan" title="Non hai accesso alla board" onClick=${(ev) => { ev.stopPropagation(); N.Insieme.senzaAccesso(z.board, 'zeno'); }}>in zeno</button>`
       : html`<a className="zs nodrag nopan" href=${N.Shell.linkDoc('zeno', z.board, z.elemento)} draggable=${false} title=${b && b.titolo ? 'Apri in zeno, ' + b.titolo : 'Apri in zeno'}>in zeno</a>`;
     return html`<span className=${'zseg' + (z.legame ? ' vivo' : '')}>${segno}${e ? html`<${Stato} s=${e.stato} />` : null}${e && (z.owner || z.scade) ? html`<span className="zs2">${z.owner ? (e.owner.length ? html`<${Persone} ids=${e.owner} px=${18} />` : html`<span className="zsc">senza owner</span>`) : null}${z.scade ? html`<span className=${'zsc' + (e.ritardo ? ' tardi' : '')}>${e.scadenza ? Zn.scadenza(e.scadenza, e.ritardo) : 'senza scadenza'}</span>` : null}</span>` : null}</span>`;
   };
@@ -154,6 +167,7 @@
     if (!d.board) return vuota('Scheda non valida', 'Non dice più quale board mostrare: eliminala e inseriscila di nuovo.');
     if (!b) return vuota('Un momento...', 'Leggo da zeno');
     if (b.lontano) return vuota('Zeno non risponde', 'La scheda si aggiorna appena torna la rete.');
+    if (b.perso) return vuota('Board eliminata', 'La board di questa scheda non c\'è più.');
     if (b.chiuso) return vuota('Non hai accesso', 'La scheda mostra una board di zeno che non è condivisa con te.', html`<button className="btn sm nodrag" onClick=${(ev) => { ev.stopPropagation(); N.Insieme.chiedi(d.board, ev.currentTarget); }}>Chiedi accesso</button>`);
     if (b.eliminato) return vuota(b.titolo, 'La board è nel cestino.');
     if (d.elemento && !e) return e === null ? vuota('Elemento eliminato', 'Non è più nella board "' + b.titolo + '".') : vuota('Un momento...', 'Leggo da zeno');
@@ -193,6 +207,7 @@
   /* crea le attività: { board (id) o nuova (titolo), gruppo (id) o nuovoGruppo (nome), owner: 'autore' | 'io' | '', collega, tipo: 'postit' | 'voto',
      voci: [{ o, n (voti) }] }. Prima le attività in zeno, poi i legami, poi il segno sugli oggetti: se si ferma a metà non resta nulla di finto */
   Zn.invia = async ({ m, docId, titolo, x }) => {
+    const voci = m.liberi(x.voci); if (!voci.length) throw new Error('Questi oggetti sono già collegati a zeno'); x = Object.assign({}, x, { voci });
     let id = x.board, creata = null, b; const io = N.Shell.utente.id, ops = [];
     if (id) b = await D.zeno.carica(id); else { const Z = await Zn.modelli(); creata = await D.documenti.crea('zeno', x.nuova); id = creata.id; b = { gruppi: {}, colonne: {}, elementi: {}, celle: {} }; ops.push({ t: 'crea', tab: 'colonne', dati: { id: U.uid(), nome: 'Stato', tipo: 'stato', ordine: 1, opzioni: Z.statoPredefinito() } }, { t: 'crea', tab: 'colonne', dati: { id: U.uid(), nome: 'Owner', tipo: 'persona', ordine: 2 } }, { t: 'crea', tab: 'colonne', dati: { id: U.uid(), nome: 'Scadenza', tipo: 'data', ordine: 3 } }); ops.forEach((o) => { b.colonne[o.dati.id] = o.dati; }); }
     const max = (l) => l.reduce((n, y) => Math.max(n, +y.ordine || 0), 0); let gr = x.gruppo; const Zc = ['#EBC583', '#93CDBF'];
@@ -205,7 +220,7 @@
     let pos = max(Object.values(b.elementi).filter((e) => e.gruppo === gr && !e.padre)), fuori = 0; const fatti = [];
     x.voci.forEach(({ o, n }) => {
       const tutto = String(I.testoDi(o)).trim(), riga = unaRiga(tutto), e = U.uid(), chi = x.owner === 'io' ? io : x.owner === 'autore' ? o.autore : ''; fatti.push({ oggetto: o.id, elemento: e });
-      ops.push({ t: 'crea', tab: 'elementi', dati: { id: e, gruppo: gr, nome: breve(riga, NOME_MAX), descrizione: riga.length > NOME_MAX ? tutto : '', ordine: ++pos } });
+      ops.push({ t: 'crea', tab: 'elementi', dati: { id: e, gruppo: gr, nome: nomeDa(riga), descrizione: riga.length > NOME_MAX ? tutto : '', ordine: ++pos } });
       if (prima) ops.push({ t: 'cella', el: e, col: st.id, v: prima.id }); if (chi) { if (x.collega || dentro.has(chi)) ops.push({ t: 'cella', el: e, col: pers, v: [chi] }); else fuori++; }
       if (voti) ops.push({ t: 'cella', el: e, col: voti, v: n }); ops.push({ t: 'cella', el: e, col: ori, v: { url: N.Shell.linkDoc('iris', docId, o.id), testo: 'Lavagna: ' + titolo } });
     });
@@ -297,7 +312,7 @@
   Zn.inPostit = (o, schede) => { const s = schede[o.board], e = o.elemento && s && s.elementi ? s.elementi[o.elemento] : null; if (!s || !s.board || (o.elemento && !e)) return null; return e ? [e.nome || 'Senza nome', [e.stato ? e.stato.nome : '', e.owner.map((u) => N.Shell.nome(u)).join(', '), Zn.scadenza(e.scadenza, e.ritardo)].filter(Boolean).join(' - '), e.sotto ? e.fatti + ' di ' + e.sotto + ' sotto-elementi' : ''].filter(Boolean).join('\n') : [s.titolo, Math.round(s.board.percentuale || 0) + '%', s.board.completati + ' di ' + s.board.totali + ' completati' + (s.board.ritardi ? ', ' + s.board.ritardi + ' in ritardo' : '')].join('\n'); };
 
   /* ---------- modelli a coppie ---------- */
-  Zn.creaGemella = async (d, coppia) => { const Z = await Zn.modelli(), b = await Z.modelli.crea(N.Insieme.titoloGemello(d.titolo, coppia.nomeTemplate, coppia.nomeModello), coppia.modello, false); await D.legami.crea('coppia', d.id, b.id, [{ oggetto: '', elemento: '' }]); UI.toast('Creata anche la board gemella "' + b.titolo + '" in zeno', '', { testo: 'Apri in zeno', fai: () => N.Shell.versoApp('zeno', 'd/' + b.id) }, { durata: 8 }); return b; };
+  Zn.creaGemella = async (d, coppia) => { const Z = await Zn.modelli(), b = await Z.modelli.crea(N.Insieme.titoloGemello(d.titolo, coppia.nomeTemplate, coppia.nomeModello), coppia.modello, false); await N.Insieme.lega('coppia', d.id, b.id, '', b.id); UI.toast('Creata anche la board gemella "' + b.titolo + '" in zeno', '', { testo: 'Apri in zeno', fai: () => N.Shell.versoApp('zeno', 'd/' + b.id) }, { durata: 8 }); return b; };
 
   /* voci del menu dell'oggetto e della selezione */
   Zn.voci = ({ M, m, ed, selId, schede, aggiorna, manda, trasforma }) => {

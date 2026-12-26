@@ -214,6 +214,8 @@
     const eliminaArco = (id) => { if (!ed) return; M.azione(() => { M.connettori.elimina(id); pulisciAncore(); }); };
     const aggiorna = useCallback((id, patch) => { const o = M.oggetti.leggi(id); if (o && o.bloccato && !('bloccato' in patch)) return;
       if (zm && typeof patch.testo === 'string' && zm.attiva(o)) return void zm.testo(id, patch.testo);
+      /* attività o board nel cestino: il post-it è libero, e chi lo riscrive lo scioglie, così un ripristino non gli rimette il testo di prima */
+      if (zm && typeof patch.testo === 'string' && patch.testo !== o.testo && zm.attiva(o) === null) zm.scollega([id], true).catch((e) => console.warn(e));
       M.azione(() => M.oggetti.aggiorna(id, patch)); }, [M]);
     const aggiornaArco = useCallback((id, patch) => M.azione(() => M.connettori.aggiorna(id, patch)), [M]);
 
@@ -591,7 +593,7 @@
     const vuota = !nodi.length;
     const striscia = !pres && !!zm && zn.legami.some((g) => (g.tipo === 'lavagna' || g.tipo === 'coppia') && g.lavagna.id === docId && !g.board.eliminato);
     const classeLav = 'lav' + (ed ? '' : ' sola') + (osp ? ' osp' : '') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '') + (striscia ? ' con-striscia' : '');
-    porta.vai = vaiOggetto; porta.ha = (id) => !!rf.getNode(id);
+    porta.vai = vaiOggetto; porta.M = M; porta.ha = (id) => !!rf.getNode(id);
     return html`<${I.Ctx.Provider} value=${ctx}><${I.CtxVivo.Provider} value=${vivo}><div className=${classeLav} ref=${wrap} style=${seguito ? { '--col-seguito': seguito.colore } : undefined}
         onPointerDownCapture=${(e) => { if (seguito && !e.target.closest('.segui-pill')) fermaSegui(); penGiu(e); }} onPointerMove=${(e) => { muoviCursore(e); penMuovi(e); }} onPointerUp=${penSu} onPointerLeave=${() => pubblica('cursore', null)} onWheel=${() => { if (seguito) fermaSegui(); }}
         onDoubleClick=${(e) => { if (ed && !voto && !pennaAttiva && e.target.classList && e.target.classList.contains('react-flow__pane')) aggiungi('postit', null, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })); }}
@@ -665,7 +667,7 @@
     const conn = await D.iris.apri(info.id);
     const box = el.querySelector('.iris-root'); box.innerHTML = '';
     const root = L.ReactDOMClient.createRoot(box);
-    const porta = {}; let via = false;
+    const porta = I.aperta = {}; let via = false; /* la lavagna aperta, a disposizione anche delle prove */
     root.render(html`<${ReactFlowProvider}><${Lavagna} conn=${conn} info=${info} porta=${porta} /><//>`);
     /* alla chiusura l'anteprima per la pagina iniziale segue il contenuto (piano 377); resta sul dispositivo */
     const anteprima = () => { try { const c = I.modello(conn.doc, { senzaUndo: true }).contenuto(), k = 'ianteprima:' + info.id; (c.oggetti.length ? N.KV.set(k, I.anteprima(c, 160, 100)) : N.KV.del(k)).catch(() => {}); } catch (e) { /* l'anteprima è un di più */ } };
