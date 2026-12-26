@@ -92,7 +92,7 @@
     /* ---------- presenza e vista ---------- */
     useEffect(() => { const u = N.Shell.utente; awareness.setLocalStateField('utente', { id: u.id, nome: (u.nome || u.email).split(' ')[0], colore: U.colore(u.id) }); }, []);
     const ultimoCursore = useRef(null);
-    const muoviCursore = useMemo(() => { let t = 0; return (e) => { const ora = Date.now(); if (ora - t < I.RITMI.cursore) return; t = ora; const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }); ultimoCursore.current = p; awareness.setLocalStateField('cursore', p); }; }, [rf]);
+    const muoviCursore = useMemo(() => { let t = 0; return (e) => { const ora = Date.now(); if (ora - t < I.RITMI.cursore) return; t = ora; const p = { x: e.clientX, y: e.clientY }; ultimoCursore.current = rf.screenToFlowPosition(p); awareness.setLocalStateField('cursore', rf.screenToFlowPosition(p, { snapToGrid: false })); }; }, [rf]); /* il punto per incollare segue la griglia; il cursore mostrato agli altri no: lo vedono dove punta davvero */
     const pubblicaVista = useMemo(() => { let t = 0, att = null; return (vp) => { const f = () => { const r = wrap.current && wrap.current.getBoundingClientRect(); if (!r) return; awareness.setLocalStateField('vista', { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom }); t = Date.now(); }; clearTimeout(att); if (Date.now() - t >= I.RITMI.vista) f(); else att = setTimeout(f, I.RITMI.vista); }; }, []);
     useEffect(() => { const ids = selId.slice(0, 200); let s = null; if (ids.length) { if (ids.length <= 12) s = { ids }; else { const o = ids.map((i) => M.oggetti.leggi(i)).filter(Boolean), x0 = Math.min(...o.map((a) => a.x)), y0 = Math.min(...o.map((a) => a.y)); s = { n: selId.length, x: x0, y: y0, w: Math.max(...o.map((a) => a.x + a.w)) - x0, h: Math.max(...o.map((a) => a.y + a.h)) - y0 }; } } awareness.setLocalStateField('selezione', s); }, [selId]);
     const vistaAttuale = () => { const vp = rf.getViewport(), r = wrap.current.getBoundingClientRect(); return { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom }; };
@@ -113,6 +113,15 @@
       };
       awareness.on('change', f); f(); return () => awareness.off('change', f);
     }, [seguito, awareness]);
+    /* "Vai da": la vista si centra sul cursore della persona, con lo zoom che si ha già, e il cursore lampeggia per farsi trovare.
+       Se in quel momento non ha il cursore sulla lavagna si va alla sua vista. Lo stato si rilegge: quello del menu può essere di qualche istante prima */
+    const [lampo, setLampo] = useState(null), tLampo = useRef(0);
+    useEffect(() => () => clearTimeout(tLampo.current), []);
+    const vaiDa = (x) => {
+      const s = I.statoValido(awareness.getStates().get(x.k)) || x.s, c = s.cursore; fermaSegui();
+      if (c) { rf.setCenter(c.x, c.y, { zoom: rf.getZoom(), duration: I.dur(220) }); setLampo({ k: x.k, n: U.uid() }); clearTimeout(tLampo.current); tLampo.current = setTimeout(() => setLampo(null), 1600); }
+      else if (s.vista) vaiAlla(s.vista); else UI.toast(s.utente.nome + ' non ha ancora una posizione sulla lavagna');
+    };
     const segui = (x) => { ultimaVistaSeguita.current = null; setSeguito({ k: x.k, nome: x.s.utente.nome, colore: x.s.utente.colore, motivo: 'segui' }); };
     const portaTutti = () => { awareness.setLocalStateField('richiamo', { id: U.uid(), vista: vistaAttuale() }); UI.toast('Gli altri ora seguono la tua vista'); };
     const lista = useMemo(() => I.ordineCornici(M), [nodi]);
@@ -555,7 +564,7 @@
         ${griglia ? html`<${Background} gap=${20} size=${1.2} />` : null}
         ${mappa ? html`<${MiniMap} pannable=${true} zoomable=${true} nodeColor=${(n) => n.data.colore || '#C9D1D3'} />` : null}
         <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie: I.mostraScorciatoie }} pannCornici=${pann === 'cornici'} />
-        <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} guide=${guide} />
+        <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} guide=${guide} lampo=${lampo} vaiDa=${vaiDa} />
         ${pennaAttiva ? html`<${ViewportPortal}><svg className="pen-anteprima" style=${{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}><path ref=${anteprima} d="" fill="none" style=${{ stroke: I.vivo(pen.colore) }} strokeWidth=${strumento === 'evid' ? 16 : pen.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${strumento === 'evid' ? 0.35 : 1} /></svg><//>` : null}
         ${barraUna ? html`<${I.BarraOggetto} n=${sel[0]} a=${{ duplica, elimina: () => elimina(selId), blocca: (s) => I.blocca(M, selId, s), azzeraRisposte: api.azzeraRisposte, menuAltro }} />` : null}
         ${barraMulti ? html`<${I.BarraSelezione} ids=${selOgg.map((n) => n.id)} nOggetti=${selOgg.length} raggruppati=${selOgg.some((n) => n.data.gruppo)} bloccati=${api.tuttiBloccati()} colori=${selOgg.some((n) => ['postit', 'forma'].includes(n.type))} a=${Object.assign({}, api, { commenta: commentaSel, elimina: () => elimina(selId) })} />` : null}
@@ -576,7 +585,7 @@
         <hr /><button title="Annulla (Ctrl+Z)" aria-label="Annulla" disabled=${!pile[0]} onClick=${() => M.um.undo()}><${Ico} n="undo" /><small>Annulla</small></button>
         <button title="Ripeti (Ctrl+Maiusc+Z)" aria-label="Ripeti" disabled=${!pile[1]} onClick=${() => M.um.redo()}><${Ico} n="redo" /><small>Ripeti</small></button><span className="si"><${Info} id="strumenti" /></span></div>` : null}
       <div className="azlav">
-        <${I.Presenza} awareness=${awareness} a=${{ ed, segui, vaiDa: (x) => { const v = x.s.vista; if (v) vaiAlla(v); }, portaTutti, smettiRichiamo: () => awareness.setLocalStateField('richiamo', null), richiamoAttivo: !!(awareness.getLocalState() || {}).richiamo }} />
+        <${I.Presenza} awareness=${awareness} a=${{ ed, segui, vaiDa, portaTutti, smettiRichiamo: () => awareness.setLocalStateField('richiamo', null) }} />
         <${I.Timer} timer=${sess.timer} ed=${ed} a=${timerA} /><${I.MenuReazioni} reagisci=${reagisci} />
         ${ed ? html`<button className=${'btn sm' + (voto ? ' attivo' : '')} onClick=${() => (voto ? setPann('voti') : (sess.risultati && pann !== 'voti' ? setPann('voti') : avviaVoto()))}><${Ico} n="star" /><span className="solo-l">${voto ? 'Votazione attiva' : 'Vota'}</span></button>` : (sess.risultati || voto ? html`<button className="btn sm" onClick=${() => setPann('voti')}><${Ico} n="star" /><span className="solo-l">Voti</span></button>` : null)}
         <button className=${'btn sm' + (pann === 'commenti' ? ' attivo' : '')} onClick=${() => { setPann(pann === 'commenti' ? null : 'commenti'); setFocus(null); }}><${Ico} n="chat" /><span className="solo-l">Commenti</span>${commenti.filter((x) => !x.risolto).length ? html`<span className="cnt">${commenti.filter((x) => !x.risolto).length}</span>` : null}</button>

@@ -180,6 +180,32 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   await prova('segui: Simo segue Giulia, si ferma con un clic', async () => {
     await s.locator('.pres-lav .pav-l:not(.io)').first().click(); await s.getByText(/Segui Giulia/).click(); await s.waitForSelector('.segui-pill'); await s.mouse.click(300, 300); await attendi(async () => (await s.locator('.segui-pill').count()) === 0, 'smetti di seguire');
   });
+  /* dove sta, sullo schermo di chi guarda, il cursore di un altro rispetto al centro della lavagna; e quale punto della lavagna è al centro */
+  const scarto = (p) => p.evaluate(() => { const c = document.querySelector('.cursore'), l = document.querySelector('.lav .react-flow').getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(c).transform); return { dx: Math.round(m.e - l.width / 2), dy: Math.round(m.f - l.height / 2) }; });
+  const vistaDi = (p) => p.evaluate(() => { const m = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform), l = document.querySelector('.lav .react-flow').getBoundingClientRect(); return { cx: (l.width / 2 - m.e) / m.a, cy: (l.height / 2 - m.f) / m.a, zoom: m.a }; });
+  const alCentro = async (p, msg) => attendi(async () => { const q = await scarto(p); return Math.abs(q.dx) <= 2 && Math.abs(q.dy) <= 2; }, msg);
+  const sposta = async (p, dx, dy) => { await p.mouse.move(400, 300); await p.mouse.down({ button: 'right' }); await p.mouse.move(400 + dx, 300 + dy, { steps: 4 }); await p.mouse.up({ button: 'right' }); await p.waitForTimeout(150); };
+  await prova('vai da: la vista si centra sul cursore di Giulia, senza cambiare zoom, e il cursore lampeggia', async () => {
+    await g.mouse.move(640, 430); await g.mouse.move(700, 520); await s.waitForSelector('.cursore'); await sposta(s, 150, 90); const prima = await scarto(s), z = (await vistaDi(s)).zoom; vero(Math.abs(prima.dx) > 40 || Math.abs(prima.dy) > 40, 'cursore già al centro: ' + JSON.stringify(prima));
+    await s.locator('.pres-lav .pav-l:not(.io)').first().click(); await s.getByText(/Vai da Giulia/).click(); await s.waitForSelector('.cursore.lampo .lampo-c'); await alCentro(s, 'cursore al centro dopo "Vai da"');
+    vero(Math.abs((await vistaDi(s)).zoom - z) < 0.001, 'lo zoom è cambiato'); uguali(await s.locator('.segui-pill').count(), 0, '"Vai da" non è "Segui"'); await attendi(async () => (await s.locator('.lampo-c').count()) === 0, 'il lampo finisce', 4000);
+  });
+  await prova('vai da: anche con un clic sull\'etichetta del cursore e con un doppio clic sull\'avatar', async () => {
+    await sposta(s, -130, 70); await s.locator('.cursore span').click(); await s.waitForSelector('.cursore.lampo'); await alCentro(s, 'cursore al centro dopo il clic sull\'etichetta'); await s.waitForTimeout(1700);
+    await sposta(s, 110, -80); await s.locator('.pres-lav .pav-l:not(.io)').first().dblclick(); await s.waitForSelector('.cursore.lampo'); await alCentro(s, 'cursore al centro dopo il doppio clic'); uguali(await s.locator('.pop').count(), 0, 'menu rimasto aperto');
+    /* mentre si disegna l\'etichetta non riceve il clic: non ruba il tratto */
+    await s.keyboard.press('p'); uguali(await s.locator('.cursore span').evaluate((e) => getComputedStyle(e).pointerEvents), 'none', 'etichetta attiva con la penna'); await s.keyboard.press('v'); uguali(await s.locator('.cursore span').evaluate((e) => getComputedStyle(e).pointerEvents), 'auto', 'etichetta spenta con Seleziona');
+  });
+  await prova('vai da: se la persona ha il puntatore fuori dalla lavagna si va alla parte che sta guardando', async () => {
+    await g.mouse.move(600, 20); await attendi(async () => (await s.locator('.cursore').count()) === 0, 'cursore di Giulia tolto'); await sposta(s, 200, 120);
+    await s.locator('.pres-lav .pav-l:not(.io)').first().dblclick(); const vg = await vistaDi(g); await attendi(async () => { const v = await vistaDi(s); return Math.abs(v.cx - vg.cx) < 3 && Math.abs(v.cy - vg.cy) < 3; }, 'vista di Simo su quella di Giulia');
+    uguali(await s.locator('.lampo-c').count(), 0, 'lampo senza cursore'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400);
+  });
+  await prova('porta tutti qui: Giulia arriva nella vista di Simo; "Smetti di farti seguire" c\'è subito e la libera', async () => {
+    await sposta(s, 120, 60); await s.locator('.pres-lav .pav-l.io').click(); await s.locator('.pop').getByText('Porta tutti qui', { exact: true }).click(); await g.waitForSelector('.segui-pill'); vero(/Stai seguendo Simo/.test(await g.locator('.segui-pill').innerText()), 'pillola di Giulia');
+    const vs = await vistaDi(s); await attendi(async () => { const v = await vistaDi(g); return Math.abs(v.cx - vs.cx) < 3 && Math.abs(v.cy - vs.cy) < 3; }, 'vista di Giulia su quella di Simo');
+    await s.locator('.pres-lav .pav-l.io').click(); await s.locator('.pop').getByText('Smetti di farti seguire', { exact: true }).click({ timeout: 3000 }); await attendi(async () => (await g.locator('.segui-pill').count()) === 0, 'Giulia non segue più'); await s.keyboard.press('Shift+1'); await g.keyboard.press('Shift+1'); await s.waitForTimeout(400);
+  });
   await prova('simulazione collaboratori: 3 cursori e nessuna modifica', async () => { const base = await s.locator('.cursore').count(); await s.getByRole('button', { name: 'Vista' }).click(); await s.getByText('Simula collaboratori (prova)').click(); await attendi(async () => (await s.locator('.cursore').count()) >= base + 3, '3 cursori simulati', 6000); await s.getByRole('button', { name: 'Vista' }).click(); await s.getByText('Simula collaboratori (prova)').click(); await attendi(async () => (await s.locator('.cursore').count()) === base, 'cursori spenti'); });
 
   console.log('Gruppi, allineamento, voti contemporanei');

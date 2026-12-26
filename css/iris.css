@@ -169,6 +169,11 @@
 .cursore span { color: #fff; font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px; margin: 18px 0 0 -6px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
 .reaz { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; animation: sale 2.5s ease-out forwards; } .reaz b { font-size: 32px; line-height: 1; } .reaz small { font-size: 11px; background: var(--sup); border-radius: 999px; padding: 0 6px; color: var(--fg); }
 @keyframes sale { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -80px; } }
+/* l'etichetta del cursore si tocca ("Vai da"); non mentre si disegna, si vota, si trascina o si presenta, dove ruberebbe il gesto */
+.cursore span { pointer-events: auto; cursor: pointer; } .lav.disegna .cursore span, .lav.in-voto .cursore span, .lav.presenta .cursore span, .strato.muove .cursore span { pointer-events: none; }
+/* lampo sul cursore raggiunto con "Vai da": due anelli che si allargano dalla punta, nel colore della persona */
+.cursore.lampo { z-index: 21; } .lampo-c { position: absolute; left: -18px; top: -18px; width: 40px; height: 40px; border-radius: 50%; border: 3px solid currentColor; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .8), inset 0 0 0 1.5px rgba(255, 255, 255, .8); pointer-events: none; animation: lampo-c .7s ease-out 2 both; }
+@keyframes lampo-c { from { transform: scale(.25); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
 
 /* pannelli */
 .pann { position: absolute; top: 0; right: 0; bottom: 0; width: 340px; background: var(--sup); border-left: 1px solid var(--line); z-index: 7; display: flex; flex-direction: column; padding: 0 14px 14px; box-shadow: var(--ombra); gap: 4px; }
@@ -249,5 +254,5 @@
 }
 /* riduci movimento (B2): niente lampeggi, niente emoji che salgono, cursori senza scia */
 @media (prefers-reduced-motion: reduce) {
-  .timer-pill.lamp { animation: none; background: var(--badb); color: var(--bad); } .reaz { animation: none; } .cursore { transition: none; } .mh { transition: none; } .react-flow__node-ancora .anc { transition: none; }
+  .timer-pill.lamp { animation: none; background: var(--badb); color: var(--bad); } .reaz { animation: none; } .cursore { transition: none; } .lampo-c { animation: none; } .mh { transition: none; } .react-flow__node-ancora .anc { transition: none; }
 }
