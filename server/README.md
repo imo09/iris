@@ -142,8 +142,9 @@ Tre batterie, da lanciare da questa cartella. Le prime due vogliono il server lo
 
 1. `node prove/server.mjs`: 431 controlli con il master di prova, 393 con `MASTER` vuota. Coprono accesso con codice e password, blocco, accessi contemporanei, sessioni e dispositivi, lasciapassare, ruoli e ogni loro divieto, cessione, inviti via email e loro limiti, testi dell'email d'invito, lettura con il link e riservatezza dell'ospite, tempo reale (sessioni chiuse su 130 documenti, ricontrollo periodico, cestino, saluto), commenti, registro, master (link senza codice, ingressi, traccia delle eliminazioni), tipi in ingresso, tetti giornalieri delle email, pulizia regolare, file, zeno, iris, dati ostili, eliminazione del conto (anche con molti documenti), sessioni aperte dalla 0.6, link di accesso. Alcuni controlli leggono e scrivono il database locale con wrangler e chiamano la sveglia della pulizia. Dura circa 2 minuti.
 2. `node prove/revisione.mjs`: le prove della revisione di accesso e riservatezza, 160 controlli in 8 aree con il master di prova, 148 con `MASTER` vuota. Con `LOG_SERVER=<file con l'uscita di wrangler dev>` controlla anche che nei log non finiscano segreti, indirizzi o errori non gestiti; `SOLO=1,4` lancia solo alcune aree. Dura circa 5 minuti.
-3. `node prove/migrazione.mjs` (anche a server spento): 25 controlli sulla migrazione 0.7. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati e applica la migrazione tutta insieme, a gruppi e un'istruzione alla volta con un'interruzione dopo ciascuna (28 punti): in ogni punto il Worker della 0.6 continua a leggere e scrivere, i controlli scritti nel file dicono che cosa manca e la ripresa porta alla struttura di `schema.sql` con i dati intatti. Dura circa 4 minuti.
-4. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
+3. `node prove/legami.mjs`: collegamenti tra iris e zeno, schede vive, avvisi e richieste di accesso (51 prove).
+4. `node prove/migrazione.mjs` (anche a server spento): 29 controlli sulle migrazioni 0.7 e 0.8. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati e applica la migrazione tutta insieme, a gruppi e un'istruzione alla volta con un'interruzione dopo ciascuna (28 punti): in ogni punto il Worker della 0.6 continua a leggere e scrivere, i controlli scritti nel file dicono che cosa manca e la ripresa porta alla struttura di `schema.sql` con i dati intatti. Dura circa 4 minuti.
+5. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
 
 ## Pubblicazione
 
@@ -153,6 +154,15 @@ Aggiornamenti dello schema su un database già creato:
 
 1. 25/12/2026: `ALTER TABLE codici ADD COLUMN richiesta TEXT;`.
 2. Versione 0.7: `migrazioni/0.7.sql`, **prima** di pubblicare il Worker della 0.7. Conviene provarla prima con `node prove/migrazione.mjs`.
+
+3. Versione 0.8: `migrazioni/0.8.sql`, **prima** di pubblicare il Worker della 0.8.
+
+### Migrazione 0.8 su un database remoto
+
+Un solo gruppo: cinque tabelle nuove con i loro indici, nessuna tabella esistente toccata. È ripetibile e il Worker della 0.7 continua a funzionare prima, durante e dopo.
+
+1. Applica `migrazioni/0.8.sql`. Controllo: la query scritta nel file deve dare `n = 10`; se è meno, si riapplica tutto.
+2. Pubblica il Worker della 0.8, poi le app. In quest'ordine: le app della 0.8 chiamano funzioni che il Worker della 0.7 non ha, mentre le app della 0.7 funzionano con il Worker della 0.8.
 
 ### Migrazione 0.7 su un database remoto
 

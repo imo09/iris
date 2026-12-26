@@ -999,7 +999,7 @@ const API = {
 
   /* crea dei legami, tutti dello stesso tipo e tra gli stessi due documenti. coppie: [{ oggetto, elemento }]. Restituisce i legami creati */
   'legami.crea': async (c, tipo, lavagna, board, coppie) => {
-    const T = ha(TIPI_LEGAME, tipo) ? TIPI_LEGAME[tipo] : null; if (!T) throw new Err('legame', 'Tipo di collegamento non valido');
+    await devoEssere(c); const T = ha(TIPI_LEGAME, tipo) ? TIPI_LEGAME[tipo] : null; if (!T) throw new Err('legame', 'Tipo di collegamento non valido');
     const l = await scriveApp(c, lavagna, 'iris', T[2]), b = await scriveApp(c, board, 'zeno', T[3]);
     const lista = (coppie && coppie.length ? coppie : [{}]).map((x) => ({ id: uid(), oggetto: stringa(x && x.oggetto), elemento: stringa(x && x.elemento) }));
     if (lista.length > CFG.legamiChiamata || (!T[0] && lista.length > 1) || lista.some((x) => (x.oggetto && !/^[^\s\u0000-\u001f]{1,200}$/.test(x.oggetto)) || (x.elemento && !chiave(x.elemento)) || !presenza(x.oggetto, T[0]) || !presenza(x.elemento, T[1]))) throw new Err('legame', 'Collegamento non valido');

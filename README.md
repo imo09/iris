@@ -2,12 +2,22 @@
 
 Lavagna collaborativa di nautargo, PWA statica pubblicata con GitHub Pages su `iris.nautargo.com`. Nessun passaggio di build: i file del repository sono quelli serviti.
 
-- `iris-piano-0.5.md`: piano consolidato della versione 0.5. `iris-zeno-handoff-0.5.md`: stato, misure, modifiche al nucleo e cose da fare fino alla 0.5. `iris-zeno-piano-0.7.md`: piano della 0.7 e delle versioni seguenti.
+- `iris-piano-0.5.md`: piano consolidato della versione 0.5. `iris-zeno-handoff-0.5.md`: stato, misure, modifiche al nucleo e cose da fare fino alla 0.5. `iris-zeno-piano-0.7.md`: piano della 0.7 e delle versioni seguenti. `iris-zeno-handoff-0.8.md`: stato della 0.8.
 - `nucleo/`: guscio comune a zeno, identico nei due repository (accesso, impostazioni, condivisione, aiuto, stile, strato dati): si modifica qui e si copia in zeno.
 - `server/`: server comune di iris e zeno su Cloudflare (accesso con password o con codice via email, documenti, ruoli, inviti, lettura con il link, tempo reale); vedi `server/README.md`.
 - `versione.js`: l'unico punto in cui si scrivono nome, versione e `build`. `sw.js`: elenco dei file tenuti per l'uso senza rete, informativa compresa.
 - `privacy.html`: informativa sulla privacy, uguale nelle due app.
 - Sicurezza della pagina: `index.html` e `privacy.html` dichiarano la regola di sicurezza dei contenuti in un `meta`. Il divieto di mostrare l'app nella cornice di un altro sito (`frame-ancestors`) vale solo come intestazione del server, e GitHub Pages non permette di aggiungerne: per questo `nucleo/avvio.js` controlla `window.top` e dentro una cornice l'app non parte. `connect-src` ammette anche il server locale sulla porta 8787: serve allo sviluppo in locale e alle prove, che usano la pagina così com'è.
+
+## Novità della 0.8
+
+1. **Manda a zeno**: post-it e risultati di una votazione diventano attività di una board, con owner e origine. "Tieni collegati", spento in partenza, tiene uguali il testo e il nome e mostra lo stato sul post-it.
+2. **Scheda viva**: un elemento o una board di zeno sulla lavagna, sempre aggiornati e mai copiati.
+3. **Lavagna collegata e documenti gemelli**: un elemento di zeno può avere la sua lavagna; quattro template e quattro modelli nascono in coppia.
+4. **iris + zeno**: la terza posizione del selettore mostra i documenti collegati, a gruppi, con il motivo di ogni legame.
+5. **Accessi da sistemare**: chi manca in un documento collegato si vede in "Condividi"; chi incontra un documento chiuso può chiedere l'accesso. Nessun accesso si allarga da solo.
+
+I collegamenti sono in `js/zeno.js` (motore, invio, scheda viva), `nucleo/insieme.js` (pagina, avvisi, richieste) e `nucleo/modelli.js` (catalogo dei modelli di zeno, che iris carica solo quando crea una board).
 
 ## Novità della 0.7
 
@@ -27,4 +37,5 @@ Dalla radice, con Playwright installato. Le prove del browser servono i file da 
 - `node prove/carico.js 1000`: una lavagna con 1000 oggetti.
 - `node prove/guscio.js` e `node prove/contrasti.js`: dotazione comune (avvio, accesso, profilo, condivisione, ruoli, lettura con il link, gestione della piattaforma, larghezze, salvataggio, versione nuova; contrasti dei due temi). Sono le stesse di zeno.
 - `node prove/nuvola.js`: con il server locale acceso (`cd server && npx wrangler dev`, vedi `server/README.md`); con un'altra porta `API=http://localhost:8788 node prove/nuvola.js`. Per le prove del passaggio tra le app serve una copia di zeno: `ZENO_DIR=<cartella di zeno>` (se manca vale `../zeno`).
+- `node prove/legami.js`: le due app insieme, con il server locale acceso e le sue origini 8123 e 8124 (`SENZA_SERVER=1` per il solo adattatore locale; `FOTO=<cartella>` salva le schermate delle prove fallite). Serve una copia di zeno in `../zeno` o in `ZENO_DIR`.
 - Prove del server: `cd server && npm run prova`.
