@@ -110,8 +110,9 @@
   I.tipoFile = (nome) => { const e = (String(nome).split('.').pop() || '').toLowerCase(); const t = TIPI_FILE.find((x) => x[0].test(e)); return t ? { sigla: t[1], colore: t[2] } : { sigla: 'FILE', colore: '#7D8C95' }; };
   I.scaricaFile = async (o) => { try { const u = await D.file.url(o.file); if (!u) throw new Error('File non disponibile'); U.scarica(await (await fetch(u)).blob(), o.nome || 'file'); } catch (e) { UI.errore(e); } };
   /* scaricare un allegato porta un file fuori dalla lavagna: chi legge con un link ne vede nome, tipo e peso, senza il pulsante */
-  const Allegato = memo((p) => { const c = useContext(I.Ctx), d = p.data, t = I.tipoFile(d.nome);
-    return html`<${Guscio} ...${p} classe="allegato" min=${[200, 60]}><div className="al-in" onDoubleClick=${() => { if (c.esporta) I.scaricaFile(d); }}><span className="al-tipo" style=${{ background: t.colore }}>${t.sigla}</span><span className="al-tx"><b title=${d.nome}>${d.nome}</b><small className="muted">${U.peso(d.dimensione || 0)}</small></span>${c.esporta ? html`<button className="btn sm nodrag" title="Scarica" aria-label="Scarica" onClick=${(e) => { e.stopPropagation(); I.scaricaFile(d); }}><${Ico} n="down" /></button>` : null}</div><//>`; });
+  /* l'allegato è contenuto: lo scarica chiunque veda la lavagna, anche chi legge con un link (che però non esporta la lavagna) */
+  const Allegato = memo((p) => { const d = p.data, t = I.tipoFile(d.nome);
+    return html`<${Guscio} ...${p} classe="allegato" min=${[200, 60]}><div className="al-in" onDoubleClick=${() => I.scaricaFile(d)}><span className="al-tipo" style=${{ background: t.colore }}>${t.sigla}</span><span className="al-tx"><b title=${d.nome}>${d.nome}</b><small className="muted">${U.peso(d.dimensione || 0)}</small></span><button className="btn sm nodrag" title="Scarica" aria-label="Scarica" onClick=${(e) => { e.stopPropagation(); I.scaricaFile(d); }}><${Ico} n="down" /></button></div><//>`; });
   const dominio = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
   I.dominio = dominio;
   const Link = memo((p) => { const [w, h] = dim(p), d = p.data;

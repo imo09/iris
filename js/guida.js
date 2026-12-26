@@ -27,12 +27,12 @@
     { id: 'allegati', titolo: 'Allegati e link', breve: 'Aggiungi immagini, file fino a 5 MB e link, anche trascinandoli sulla lavagna o incollandoli.',
       serve: 'Tenere accanto alle idee i documenti che servono.',
       come: 'Dal pulsante Allega, oppure trascina un file sulla lavagna, oppure incolla un\'immagine o un indirizzo.',
-      attenzione: 'I file si scaricano, non si aprono dentro iris. Chi legge con un link vede la scheda dell\'allegato, senza poterlo scaricare.' },
+      attenzione: 'I file si scaricano, non si aprono dentro iris. Chi legge con un link vede gli allegati e li scarica, come gli altri: sono parte del contenuto.' },
     { id: 'lavagna', titolo: 'Lavorare insieme', breve: 'Vedi i cursori e le selezioni di tutti, in tempo reale.',
       serve: 'Lavorare sulla stessa lavagna anche a distanza.',
       come: 'Tocca l\'avatar di una persona per seguirla o raggiungerla; tocca il tuo per portare tutti nella tua vista. Le modifiche di tutti si uniscono da sole, anche quelle fatte offline.',
       opzioni: '"Segui" tiene la tua vista uguale alla sua finché non tocchi la lavagna. "Vai da" porta una volta sola la tua vista sul suo cursore, che lampeggia per farsi trovare: lo stesso fanno un clic sull\'etichetta con il nome accanto al cursore e un doppio clic sull\'avatar. Dal menu Vista puoi nascondere i cursori degli altri (solo per te) e, in prova, simulare dei collaboratori.',
-      attenzione: 'Admin ed Editor modificano la lavagna. Il Lettore vede tutto, può commentare, reagire ed esportare, ma non modifica. Chi apre la lavagna da un link di lettura, senza conto, la vede soltanto: si muove, cerca e presenta le cornici per sé, vede i cursori e i nomi degli altri ma non compare tra i presenti; non commenta, non vota, non reagisce, non esporta e non vede le versioni. Se una persona ha il puntatore fuori dalla lavagna, "Vai da" porta alla parte che sta guardando. Mentre disegni, voti o presenti, le etichette dei cursori non ricevono il clic.' },
+      attenzione: 'Admin ed Editor modificano la lavagna. Il Lettore vede tutto, può commentare, reagire ed esportare, ma non modifica. Chi apre la lavagna da un link di lettura, senza conto, la vede soltanto: si muove, cerca, scarica gli allegati e presenta le cornici per sé, vede i cursori e i nomi degli altri ma non compare tra i presenti; non commenta, non vota, non reagisce, non esporta e non vede le versioni. Se una persona ha il puntatore fuori dalla lavagna, "Vai da" porta alla parte che sta guardando. Mentre disegni, voti o presenti, le etichette dei cursori non ricevono il clic.' },
     { id: 'facilita', titolo: 'Timer, votazione e reazioni', breve: 'Strumenti per guidare un incontro: un timer visibile a tutti, votazioni con limiti e reazioni rapide.',
       serve: 'Tenere i tempi e decidere insieme.',
       come: 'Chi modifica (Admin ed Editor) avvia il timer o una votazione; tutti vedono il tempo e la banda della votazione. Le reazioni le manda chiunque abbia un ruolo, anche il Lettore.',
@@ -64,6 +64,6 @@
       come: 'Premi Esporta e scegli. "Tutte le cornici in PDF" produce una pagina per cornice nell\'ordine del pannello Cornici. "Riepilogo in testo" elenca i post-it cornice per cornice, i più votati per primi: sul computer finisce negli appunti, pronto da incollare in un\'email o in un verbale. Il file .json si reimporta da Backup, "Ripristina da file".',
       opzioni: 'Su telefono e tablet l\'esportazione apre la condivisione di sistema (messaggi, email, file); dove non è disponibile, il file si scarica come sul computer.',
       esempio: 'Dopo una retrospettiva: Esporta, "Riepilogo in testo", incolla nell\'email al gruppo.',
-      attenzione: 'Esportano Admin, Editor e Lettori. Chi legge con un link non esporta, non copia gli oggetti e non scarica gli allegati. Durante una votazione a voti nascosti, riepilogo e CSV riportano solo i tuoi voti. Il CSV è per Excel italiano: separatore punto e virgola.' }
+      attenzione: 'Esportano Admin, Editor e Lettori. Chi legge con un link non esporta e non copia gli oggetti; gli allegati li scarica, perché sono contenuto. Durante una votazione a voti nascosti, riepilogo e CSV riportano solo i tuoi voti. Il CSV è per Excel italiano: separatore punto e virgola.' }
   ];
 })(window.N = window.N || {});
