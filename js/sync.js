@@ -120,6 +120,8 @@
     const info = await D.documenti.apri(id), nuvola = D.modo === 'nuvola', P = D.permessi(info), ospite = P.ospite;
     const doc = new Y.Doc();
     /* con il server l'ospite non tiene la lavagna sul dispositivo: caduto il link, non gli resta nulla. In prova il dispositivo è l'unico archivio */
+    /* con il server l'archivio della lavagna è una copia: il nucleo ne tiene il nome, per cancellarla all'uscita */
+    if (nuvola && !ospite && N.Nuvola.tieni) N.Nuvola.tieni('iris-lavagna:' + id);
     const idb = ospite && nuvola ? null : new L.IndexeddbPersistence('iris-lavagna:' + id, doc);
     if (idb) await Promise.race([idb.whenSynced, new Promise((ok) => setTimeout(ok, 2500))]);
     const awareness = new AW.Awareness(doc);

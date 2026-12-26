@@ -177,6 +177,8 @@
     semina, sceltaNuovo, introHome, decoraHome, benvenuto: true,
     creaContenuto: async (d, scelta) => { if (scelta && scelta.esempio) return esempioCompleto(d); const c = contenutoDa(scelta); if (c) await scrivi(d.id, c); },
     apri: (doc, el) => I.apriLavagna(doc, el),
+    /* con il server, all'uscita e quando la sessione non c'è più: via dal dispositivo anche gli appunti copiati e le anteprime delle lavagne */
+    pulisci: async () => { I.svuotaAppunti(); for (const k of await N.KV.chiavi('ianteprima:')) await N.KV.del(k); },
     esportaContenuto: async (d) => {
       const stato = await D.iris.stato(d.id), tmp = new Y.Doc(); Y.applyUpdate(tmp, stato); const c = I.modello(tmp, { senzaUndo: true }).tutto(), file = {};
       for (const o of c.oggetti) { if (o.file && !file[o.file]) { const u = await D.file.url(o.file).catch(() => null); if (u) file[o.file] = u; } }

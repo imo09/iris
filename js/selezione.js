@@ -55,6 +55,8 @@
   };
   let memAppunti = null;
   I.leggiAppunti = () => { try { const s = localStorage.getItem('iris:appunti'); if (s) return JSON.parse(s); } catch (e) { /* */ } return memAppunti; };
+  /* all'uscita gli appunti copiati non restano sul dispositivo: portano con sé tutto il testo degli oggetti */
+  I.svuotaAppunti = () => { memAppunti = null; try { localStorage.removeItem('iris:appunti'); } catch (e) { /* */ } };
   I.scriviAppunti = (c, docId) => {
     const a = { v: 1, id: U.uid(), da: docId, oggetti: c.oggetti, connettori: c.connettori }; memAppunti = a;
     try { localStorage.setItem('iris:appunti', JSON.stringify(a)); } catch (e) { UI.toast('Appunti troppo grandi: si possono incollare solo in questa scheda'); }
