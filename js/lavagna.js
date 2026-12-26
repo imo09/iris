@@ -443,16 +443,18 @@
 
     /* ---------- penna, evidenziatore, gomma (piano 162-166, 393-397) ---------- */
     const tratto = useRef(null), anteprima = useRef(null), gomma = useRef(null);
+    /* il tratto a mano libera non si allinea alla griglia, nemmeno quando è accesa: altrimenti penna ed evidenziatore escono a gradini. La gomma lavora sullo schermo */
+    const puntoPenna = (e) => rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }, { snapToGrid: false });
     const penGiu = (e) => {
       if (!pennaAttiva || e.button !== 0 || !e.target.closest || !e.target.closest('.react-flow__renderer') || e.target.closest('.react-flow__panel')) return;
       e.preventDefault(); try { wrap.current.setPointerCapture(e.pointerId); } catch (er) { /* */ }
       if (strumento === 'gomma') { gomma.current = new Set(); cancella(e); return; }
-      const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }); tratto.current = { pts: [[p.x, p.y]], evid: strumento === 'evid' };
+      const p = puntoPenna(e); tratto.current = { pts: [[p.x, p.y]], evid: strumento === 'evid' };
     };
     const cancella = (e) => { document.elementsFromPoint(e.clientX, e.clientY).forEach((el) => { if (el.classList && el.classList.contains('presa')) { const nd = el.closest('.react-flow__node'); if (nd && !gomma.current.has(nd.dataset.id)) { gomma.current.add(nd.dataset.id); nd.classList.add('cancellando'); } } }); };
     const penMuovi = (e) => {
       if (gomma.current) return cancella(e);
-      const t = tratto.current; if (!t) return; const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }), u = t.pts[t.pts.length - 1];
+      const t = tratto.current; if (!t) return; const p = puntoPenna(e), u = t.pts[t.pts.length - 1];
       if (t.pts.length >= 3000 || Math.hypot(p.x - u[0], p.y - u[1]) < 1.5 / rf.getZoom()) return; t.pts.push([p.x, p.y]);
       if (anteprima.current) anteprima.current.setAttribute('d', 'M' + t.pts.map((q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L'));
     };

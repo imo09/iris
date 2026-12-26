@@ -144,6 +144,33 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     await s.keyboard.press('Escape'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400);
     await s.keyboard.press('Control+z'); await s.waitForTimeout(300); uguali(await s.locator('.react-flow__node-disegno').count(), prima, 'annulla il tratto');
   });
+  await prova('penna ed evidenziatore con la griglia accesa: il tratto segue la mano, non la griglia; la gomma cancella dove passa', async () => {
+    await s.keyboard.press('Escape'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400); uguali(await s.locator('.react-flow__background').count(), 1, 'griglia accesa');
+    /* la vista si sposta di lato: si disegna nel vuoto, così la gomma incontra solo i tratti della prova */
+    const tx = () => s.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).e), q = await s.locator('.lav .react-flow').boundingBox(), tx0 = await tx();
+    const vuoto = () => s.evaluate(() => { const l = document.querySelector('.lav .react-flow').getBoundingClientRect(); for (let x = l.right - 120; x > l.left + 300; x -= 20) for (const k of [0.5, 0.35, 0.65]) { const y = l.top + l.height * k, e = document.elementFromPoint(x, y); if (e && e.classList.contains('react-flow__pane')) return { x, y }; } return null; });
+    for (let i = 0; i < 6 && tx0 - await tx() <= q.width; i++) { const da = await vuoto(); vero(da, 'nessun punto vuoto da cui trascinare la vista'); await s.mouse.move(da.x, da.y); await s.mouse.down({ button: 'right' }); await s.mouse.move(q.x + 100, da.y, { steps: 6 }); await s.mouse.up({ button: 'right' }); await s.waitForTimeout(150); }
+    vero(tx0 - await tx() > q.width, 'la vista non si è spostata abbastanza: ' + Math.round(tx0 - await tx())); uguali(await s.locator('.pop').count(), 0, 'menu aperto dal trascinamento');
+    const disegni = () => s.evaluate(async () => (await N.Shell.cfg.esportaContenuto(N.Shell.doc)).contenuto.oggetti.filter((o) => o.tipo === 'disegno'));
+    const prima = (await disegni()).map((o) => o.id), r = await s.locator('.lav').boundingBox(), x = Math.round(r.x + r.width * 0.4), y = Math.round(r.y + r.height * 0.85);
+    const mano = (dy) => { const l = []; for (let i = 0; i <= 40; i++) l.push([x + i * 6, y + dy + Math.round(Math.sin(i / 5) * 22)]); return l; };
+    const traccia = async (pts) => { await s.mouse.move(pts[0][0], pts[0][1]); await s.mouse.down(); for (const q of pts.slice(1)) await s.mouse.move(q[0], q[1]); await s.mouse.up(); };
+    const nuovo = async (gia) => { let o = null; await attendi(async () => { o = (await disegni()).find((q) => !gia.includes(q.id)); return !!o; }, 'tratto salvato'); return o; };
+    /* i punti salvati, in coordinate della lavagna, devono stare sul percorso fatto dal puntatore: con l'allineamento alla griglia se ne scostano fino a 7 */
+    const fedele = async (o, pts, nome) => {
+      const ideale = await s.evaluate((pts) => { const l = document.querySelector('.lav .react-flow').getBoundingClientRect(), v = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform); return pts.map((q) => [(q[0] - l.left - v.e) / v.a, (q[1] - l.top - v.f) / v.a]); }, pts);
+      const salvati = o.punti.split(' ').map((q) => q.split(',').map(Number)).map((q) => [o.x + q[0], o.y + q[1]]);
+      const dist = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); };
+      const scosto = Math.max(...salvati.map((q) => Math.min(...ideale.slice(1).map((b, i) => dist(q, ideale[i], b))))), sullaGriglia = salvati.filter((q) => q.every((c) => Math.abs(c - Math.round(c / 10) * 10) < 0.06)).length;
+      vero(salvati.length >= 8, nome + ': tratto di ' + salvati.length + ' punti'); vero(scosto <= 1.5, nome + ': il tratto si scosta di ' + scosto.toFixed(1) + ' dal percorso del puntatore'); vero(sullaGriglia < salvati.length / 2, nome + ': ' + sullaGriglia + ' punti su ' + salvati.length + ' sono allineati alla griglia');
+    };
+    await s.keyboard.press('p'); await s.waitForTimeout(200); const m1 = mano(0); await traccia(m1); const d1 = await nuovo(prima); await fedele(d1, m1, 'penna'); uguali(d1.opacita, 1, 'opacità della penna');
+    await s.locator('.strumenti').getByRole('button', { name: 'Penna' }).click(); await s.locator('.pop').getByText('Evidenziatore', { exact: true }).click(); await s.waitForTimeout(200); const m2 = mano(-70); await traccia(m2); const d2 = await nuovo(prima.concat(d1.id)); await fedele(d2, m2, 'evidenziatore'); uguali(d2.spessore, 16, 'spessore dell\'evidenziatore'); uguali(d2.opacita, 0.35, 'opacità dell\'evidenziatore');
+    /* la gomma lavora sullo schermo: ripassando sui due tratti li toglie, e solo quelli */
+    await s.locator('.strumenti').getByRole('button', { name: 'Penna' }).click(); await s.locator('.pop').getByText('Gomma', { exact: true }).click(); await s.waitForTimeout(200); await traccia(m1); await s.waitForTimeout(200); await traccia(m2);
+    let dopo = []; await attendi(async () => { dopo = (await disegni()).map((o) => o.id); return !dopo.includes(d1.id) && !dopo.includes(d2.id); }, 'la gomma non ha tolto i due tratti').catch((e) => { throw new Error(e.message + ': restano ' + dopo.filter((q) => !prima.includes(q)).length + ' tratti nuovi'); });
+    uguali(dopo.slice().sort().join(), prima.slice().sort().join(), 'la gomma ha tolto anche altro'); await s.keyboard.press('Escape'); await s.keyboard.press('v'); await s.keyboard.press('Shift+1'); await s.waitForTimeout(400);
+  });
 
   console.log('Template');
   await prova('finestra template: 39 varianti, ricerca, dettaglio e inserimento in blocco selezionato', async () => {
