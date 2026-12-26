@@ -8,6 +8,11 @@
   I.CtxVivo = createContext({});      /* cambia: voti, sessione, selezioni, opzioni di Vista */
   I.Ico = ({ n }) => html`<span className="ic" dangerouslySetInnerHTML=${{ __html: UI.ico(n) }} />`;
   I.Info = ({ id }) => (N.Aiuto && N.Aiuto.attive() && N.Aiuto.trova(id) ? html`<button className="ibtn" data-aiuto=${id} data-pop="" aria-label="Spiegazione" title="Spiegazione">i</button>` : null);
+  /* persone: nome e immagine, mai l'indirizzo email. Chi non ha un nome prende la parte dell'indirizzo prima della chiocciola, come nel guscio.
+     nomeBreve è il nome che si mostra agli altri (presenza, cursori); persona è ciò che serve a un avatar, con il nome dichiarato da chi è
+     presente quando il profilo non è tra quelli noti */
+  I.nomeBreve = (u) => (String((u && u.nome) || '').trim() || String((u && u.email) || '')).split('@')[0].trim().split(/\s+/)[0] || 'Utente';
+  I.persona = (id, nome) => { const p = N.Shell.profiloDi(id), n = N.Shell.nome(id); return { id, nome: n === 'Utente' && nome ? nome : n, avatar: p.avatar || null }; };
   const cache = I.cacheFile = {};
   I.useFile = function useFile(id) {
     const [u, setU] = useState(cache[id]);

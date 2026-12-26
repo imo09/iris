@@ -61,6 +61,8 @@
 .mh { width: 10px !important; height: 10px !important; opacity: 0; transition: opacity .15s; }
 .react-flow__node:hover .mh, .react-flow__node.selected .mh, .react-flow.connecting .mh { opacity: 1; }
 .in-voto .mh { display: none; }
+/* chi non modifica (Lettore, chi legge con un link) non collega: i pallini restano al loro posto, per le linee, ma non si vedono */
+.lav.sola .mh { opacity: 0 !important; pointer-events: none; }
 .rh { width: 9px !important; height: 9px !important; border-radius: 2px; background: var(--sup) !important; border: 1.5px solid var(--acc) !important; }
 .rl { border-color: var(--acc) !important; }
 .esporta .mh, .esporta .react-flow__resize-control, .esporta .segni .ncom, .esporta .lucchetto, .esporta .alone, .esporta .g-cont { display: none !important; }
@@ -147,6 +149,9 @@
 .reaz-menu { display: flex; gap: 2px; } .reaz-menu .bo { font-size: 20px; }
 .suggerimento { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); margin: 0 auto; width: fit-content; z-index: 4; color: var(--muted); background: var(--sup); border: 1px dashed var(--line); border-radius: 12px; padding: 16px 22px; pointer-events: none; text-align: center; max-width: min(360px, calc(100% - 32px)); }
 .suggerimento p { margin: 0; } .sug-az { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; pointer-events: auto; } .sug-az .btn { color: var(--fg); }
+/* chi legge con un link: stato del collegamento. Al centro finché la lavagna non c'è, in basso a sinistra quando si vede già */
+.stato-osp { position: absolute; left: 14px; bottom: 14px; z-index: 7; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; max-width: min(440px, calc(100% - 28px)); background: var(--sup); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; box-shadow: var(--ombra); font-size: 14px; }
+.stato-osp p { margin: 0; flex: 1 1 220px; } .stato-osp.centro { left: 0; right: 0; bottom: auto; top: 50%; transform: translateY(-50%); margin: 0 auto; width: fit-content; max-width: min(400px, calc(100% - 32px)); justify-content: center; text-align: center; padding: 16px 22px; }
 .bvoto { position: absolute; left: 0; right: 0; margin: 0 auto; width: fit-content; bottom: 18px; z-index: 6; background: var(--ink, #0E1D2A); color: #EEF2F1; border-radius: 22px; padding: 6px 6px 6px 18px; display: flex; gap: 6px 10px; align-items: center; box-shadow: var(--ombra); font-size: 14px; max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center; }
 [data-tema=scuro] .bvoto { background: #E9EDEC; color: #0E1D2A; } .bv-fin { font-size: 13px; }
 .bvoto .btn { background: none; color: #EEF2F1; border-color: rgba(238, 242, 241, .6); } .bvoto .btn.pri { background: #E8A867; border-color: #E8A867; color: #0E1D2A; }
@@ -226,6 +231,7 @@
   .azlav { top: 10px; right: 10px; max-width: calc(100% - 20px); } .con-pann .azlav { right: 10px; } .con-pann .react-flow__panel.bottom.right { margin-right: 12px; }
   .pann { width: 100%; top: auto; height: 62%; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; }
   .bvoto { bottom: 76px; font-size: 13px; border-radius: 16px; padding: 8px 10px; } .bpres { bottom: 76px; }
+  .stato-osp:not(.centro) { left: 10px; right: 10px; top: 58px; bottom: auto; max-width: none; } /* in alto, sotto le azioni: in basso ci sono lo zoom e la banda della votazione */
   /* le tendine di Timer e Reazioni si allineano alla barra delle azioni, così non escono dallo schermo */
   .azlav .tend { position: static; } .azlav .tpanel { top: calc(100% + 6px); right: 0; left: auto; max-width: 100%; }
   .tp-cat { margin-right: 46px; } /* spazio per la X di chiusura */

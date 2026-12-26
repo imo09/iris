@@ -14,7 +14,13 @@
   const latoBarra = (ancora) => { const p = Array.from(document.querySelectorAll('.pop')).pop(); if (!p) return; const r = ancora.getBoundingClientRect(); if (innerWidth <= 720) { p.style.top = Math.max(8, r.top - p.offsetHeight - 8) + 'px'; p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + 'px'; } else { p.style.left = (r.right + 8) + 'px'; p.style.top = Math.max(8, Math.min(r.top, innerHeight - p.offsetHeight - 8)) + 'px'; } };
 
   function Lavagna({ conn, info }) {
-    const { doc, awareness } = conn, docId = info.id, ruolo = info.ruolo, ed = ruolo !== 'lettore', io = N.Shell.utente.id;
+    /* che cosa si può fare lo dice il guscio, dal ruolo: Admin ed Editor modificano; il Lettore guarda, commenta, esporta e reagisce;
+       chi legge con un link (ospite) guarda soltanto, non ha un'identità (io è vuoto) e non mostra nulla di sé agli altri */
+    const { doc, awareness } = conn, docId = info.id, P = N.Shell.permessi(info), ed = P.modifica, osp = P.ospite, admin = P.admin, puoCommentare = P.commenta, puoEsportare = P.esporta, io = osp || !N.Shell.utente ? '' : N.Shell.utente.id;
+    const pubblica = (k, v) => { if (!osp) awareness.setLocalStateField(k, v); };
+    /* l'ospite non ha una copia sul dispositivo né la barra con lo stato della rete: se il collegamento manca glielo dice la lavagna */
+    const [colleg, setColleg] = useState(() => (osp ? conn.stato() : 'pronta'));
+    useEffect(() => { if (!osp) return; setColleg(conn.stato()); return conn.suStato(setColleg); }, []);
     const M = useMemo(() => I.modello(doc), [doc]);
     const rf = useReactFlow(), store = useStoreApi(), wrap = useRef(null), daSel = useRef(null), daSelArco = useRef(null), gruppoAperto = useRef(null), tocco = useMemo(() => I.tocco(), []);
     /* preferenze personali */
@@ -90,11 +96,11 @@
     useEffect(() => { const s = sess.voto ? sess.voto.stato + sess.voto.id : null; if (statoVoto.current && statoVoto.current.indexOf('attiva') === 0 && sess.voto && sess.voto.stato === 'chiusa') setPann('voti'); statoVoto.current = s; }, [sess.voto]);
 
     /* ---------- presenza e vista ---------- */
-    useEffect(() => { const u = N.Shell.utente; awareness.setLocalStateField('utente', { id: u.id, nome: (u.nome || u.email).split(' ')[0], colore: U.colore(u.id) }); }, []);
+    useEffect(() => { const u = N.Shell.utente; if (u) pubblica('utente', { id: u.id, nome: I.nomeBreve(u), colore: U.colore(u.id) }); }, []);
     const ultimoCursore = useRef(null);
-    const muoviCursore = useMemo(() => { let t = 0; return (e) => { const ora = Date.now(); if (ora - t < I.RITMI.cursore) return; t = ora; const p = { x: e.clientX, y: e.clientY }; ultimoCursore.current = rf.screenToFlowPosition(p); awareness.setLocalStateField('cursore', rf.screenToFlowPosition(p, { snapToGrid: false })); }; }, [rf]); /* il punto per incollare segue la griglia; il cursore mostrato agli altri no: lo vedono dove punta davvero */
-    const pubblicaVista = useMemo(() => { let t = 0, att = null; return (vp) => { const f = () => { const r = wrap.current && wrap.current.getBoundingClientRect(); if (!r) return; awareness.setLocalStateField('vista', { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom }); t = Date.now(); }; clearTimeout(att); if (Date.now() - t >= I.RITMI.vista) f(); else att = setTimeout(f, I.RITMI.vista); }; }, []);
-    useEffect(() => { const ids = selId.slice(0, 200); let s = null; if (ids.length) { if (ids.length <= 12) s = { ids }; else { const o = ids.map((i) => M.oggetti.leggi(i)).filter(Boolean), x0 = Math.min(...o.map((a) => a.x)), y0 = Math.min(...o.map((a) => a.y)); s = { n: selId.length, x: x0, y: y0, w: Math.max(...o.map((a) => a.x + a.w)) - x0, h: Math.max(...o.map((a) => a.y + a.h)) - y0 }; } } awareness.setLocalStateField('selezione', s); }, [selId]);
+    const muoviCursore = useMemo(() => { let t = 0; return (e) => { const ora = Date.now(); if (ora - t < I.RITMI.cursore) return; t = ora; const p = { x: e.clientX, y: e.clientY }; ultimoCursore.current = rf.screenToFlowPosition(p); pubblica('cursore', rf.screenToFlowPosition(p, { snapToGrid: false })); }; }, [rf]); /* il punto per incollare segue la griglia; il cursore mostrato agli altri no: lo vedono dove punta davvero */
+    const pubblicaVista = useMemo(() => { let t = 0, att = null; return (vp) => { const f = () => { const r = wrap.current && wrap.current.getBoundingClientRect(); if (!r) return; pubblica('vista', { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom }); t = Date.now(); }; clearTimeout(att); if (Date.now() - t >= I.RITMI.vista) f(); else att = setTimeout(f, I.RITMI.vista); }; }, []);
+    useEffect(() => { const ids = selId.slice(0, 200); let s = null; if (ids.length) { if (ids.length <= 12) s = { ids }; else { const o = ids.map((i) => M.oggetti.leggi(i)).filter(Boolean), x0 = Math.min(...o.map((a) => a.x)), y0 = Math.min(...o.map((a) => a.y)); s = { n: selId.length, x: x0, y: y0, w: Math.max(...o.map((a) => a.x + a.w)) - x0, h: Math.max(...o.map((a) => a.y + a.h)) - y0 }; } } pubblica('selezione', s); }, [selId]);
     const vistaAttuale = () => { const vp = rf.getViewport(), r = wrap.current.getBoundingClientRect(); return { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, w: r.width / vp.zoom, h: r.height / vp.zoom }; };
 
     /* ---------- segui, porta tutti qui, presentazione ---------- */
@@ -123,27 +129,27 @@
       else if (s.vista) vaiAlla(s.vista); else UI.toast(s.utente.nome + ' non ha ancora una posizione sulla lavagna');
     };
     const segui = (x) => { ultimaVistaSeguita.current = null; setSeguito({ k: x.k, nome: x.s.utente.nome, colore: x.s.utente.colore, motivo: 'segui' }); };
-    const portaTutti = () => { awareness.setLocalStateField('richiamo', { id: U.uid(), vista: vistaAttuale() }); UI.toast('Gli altri ora seguono la tua vista'); };
+    const portaTutti = () => { if (osp) return; pubblica('richiamo', { id: U.uid(), vista: vistaAttuale() }); UI.toast('Gli altri ora seguono la tua vista'); };
     const lista = useMemo(() => I.ordineCornici(M), [nodi]);
     useEffect(() => { setCornici(lista); }, [lista]);
     const inquadra = (ids, opz) => rf.fitView(Object.assign({ nodes: ids.map((id) => ({ id })), duration: I.dur(300), maxZoom: 1.2, padding: 0.6 }, opz || {}));
     const vaiOggetto = (id) => { if (!rf.getNode(id)) return; rf.setNodes((ns) => ns.map((x) => (x.selected === (x.id === id) ? x : Object.assign({}, x, { selected: x.id === id })))); inquadra([id]); };
-    const passoPres = (lista2, i) => { const f = lista2[i]; if (!f) return; const ids = [f.id].concat(M.oggetti.tutti().filter((x) => x.id !== f.id && I.dentro(f, x)).map((x) => x.id)); rf.fitView({ nodes: ids.map((id) => ({ id })), padding: 0.04, duration: I.dur(400) }); awareness.setLocalStateField('presenta', { cornice: f.id }); };
-    const avviaPres = () => { const l = I.ordineCornici(M); if (!l.length) return UI.toast('Per presentare aggiungi almeno una cornice'); setPann(null); setPres({ i: 0, lista: l }); try { wrap.current.requestFullscreen && wrap.current.requestFullscreen().catch(() => {}); } catch (e) { /* */ } setTimeout(() => passoPres(l, 0), 120); };
+    const passoPres = (lista2, i) => { const f = lista2[i]; if (!f) return; const ids = [f.id].concat(M.oggetti.tutti().filter((x) => x.id !== f.id && I.dentro(f, x)).map((x) => x.id)); rf.fitView({ nodes: ids.map((id) => ({ id })), padding: 0.04, duration: I.dur(400) }); pubblica('presenta', { cornice: f.id }); }; /* l'ospite presenta per sé: gli altri non lo vedono */
+    const avviaPres = () => { const l = I.ordineCornici(M); if (!l.length) return UI.toast(ed ? 'Per presentare aggiungi almeno una cornice' : 'Non ci sono cornici da presentare'); setPann(null); setPres({ i: 0, lista: l }); try { wrap.current.requestFullscreen && wrap.current.requestFullscreen().catch(() => {}); } catch (e) { /* */ } setTimeout(() => passoPres(l, 0), 120); };
     const vaiPres = (d) => setPres((p) => { if (!p) return p; const i = d === 'inizio' ? 0 : d === 'fine' ? p.lista.length - 1 : Math.max(0, Math.min(p.lista.length - 1, p.i + d)); if (i !== p.i) setTimeout(() => passoPres(p.lista, i), 0); return Object.assign({}, p, { i }); });
-    const esciPres = () => { setPres(null); awareness.setLocalStateField('presenta', null); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ } setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 100); };
+    const esciPres = () => { setPres(null); pubblica('presenta', null); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ } setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 100); };
     useEffect(() => {
       if (!pres) return;
       const k = (e) => { const m = { ArrowRight: 1, ArrowDown: 1, ' ': 1, PageDown: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1, Home: 'inizio', End: 'fine' }[e.key]; if (m != null) { e.preventDefault(); vaiPres(m); } else if (e.key === 'Escape') esciPres(); };
       const fs = () => { if (!document.fullscreenElement) esciPres(); };
       addEventListener('keydown', k, true); document.addEventListener('fullscreenchange', fs); return () => { removeEventListener('keydown', k, true); document.removeEventListener('fullscreenchange', fs); };
     }, [!!pres]);
-    useEffect(() => () => { awareness.setLocalStateField('presenta', null); }, []);
+    useEffect(() => () => { pubblica('presenta', null); }, []);
 
     /* ---------- commenti, versioni ---------- */
     /* anche i commenti arrivano da altri: ogni campo torna del tipo atteso prima di essere mostrato */
-    const caricaCommenti = useCallback(() => D.iris.commenti(docId).then((l) => setCommenti((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object' && x.id != null).map((x) => ({ id: String(x.id), oggetto: typeof x.oggetto === 'string' ? x.oggetto : '', testo: typeof x.testo === 'string' ? x.testo.slice(0, 5000) : '', autore: typeof x.autore === 'string' ? x.autore : '', il: typeof x.il === 'string' ? x.il : '', risolto: !!x.risolto })))).catch(() => {}), [docId]);
-    useEffect(() => { caricaCommenti(); return D.on((m) => { if (m.cosa === 'iris-commenti' && m.doc === docId && !N.Sync.offline) caricaCommenti(); }); }, []);
+    const caricaCommenti = useCallback(() => (!puoCommentare ? Promise.resolve() : D.iris.commenti(docId).then((l) => setCommenti((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object' && x.id != null).map((x) => ({ id: String(x.id), oggetto: typeof x.oggetto === 'string' ? x.oggetto : '', testo: typeof x.testo === 'string' ? x.testo.slice(0, 5000) : '', autore: typeof x.autore === 'string' ? x.autore : '', il: typeof x.il === 'string' ? x.il : '', risolto: !!x.risolto })))).catch(() => {})), [docId]);
+    useEffect(() => { if (!puoCommentare) return; caricaCommenti(); return D.on((m) => { if (m.cosa === 'iris-commenti' && m.doc === docId && !N.Sync.offline) caricaCommenti(); }); }, []);
     const nCommenti = useMemo(() => { const o = Object.create(null); commenti.forEach((x) => { if (!x.risolto) o[x.oggetto] = (o[x.oggetto] || 0) + 1; }); return o; }, [commenti]);
     const apertura = useRef(null);
     useEffect(() => {
@@ -359,8 +365,8 @@
       return () => { clearInterval(t); clearTimeout(t2); };
     }, [voto && voto.id]);
     const ultimaReaz = useRef(0);
-    const reagisci = (e) => { const ora = Date.now(); if (ora - ultimaReaz.current < 300) return; ultimaReaz.current = ora; const p = ultimoCursore.current || centro(); awareness.setLocalStateField('reazione', { id: U.uid(), e, x: p.x, y: p.y }); setTimeout(() => awareness.setLocalStateField('reazione', null), 3000); };
-    const rispondi = (id, v) => M.doc.transact(() => { if (v == null) M.risposte.delete(id + '|' + io); else M.risposte.set(id + '|' + io, v); }, 'voto');
+    const reagisci = (e) => { const ora = Date.now(); if (osp || ora - ultimaReaz.current < 300) return; ultimaReaz.current = ora; const p = ultimoCursore.current || centro(); pubblica('reazione', { id: U.uid(), e, x: p.x, y: p.y }); setTimeout(() => pubblica('reazione', null), 3000); };
+    const rispondi = (id, v) => ed && M.doc.transact(() => { if (v == null) M.risposte.delete(id + '|' + io); else M.risposte.set(id + '|' + io, v); }, 'voto');
 
     /* ---------- appunti, duplica, ordine ---------- */
     const selezionaId = (ids) => { const s = new Set(ids); setNodi((ns) => ns.map((n) => (n.selected === s.has(n.id) ? n : Object.assign({}, n, { selected: !n.selected })))); };
@@ -371,8 +377,9 @@
       if (ids.length <= selOgg.length) UI.toast('Non ci sono altri oggetti simili');
     };
     const selezionaTutto = () => { const ids = nodi.filter((n) => n.type !== 'ancora').map((n) => n.id); selezionaId(ids); };
+    /* copiare porta il contenuto fuori dalla lavagna (appunti di sistema e appunti di iris): vale come esportare, quindi l'ospite non copia */
     const copia = (taglia, ev) => {
-      if (!selId.length) return false; const a = I.scriviAppunti(I.raccogli(M, selId), docId);
+      if (!puoEsportare || !selId.length) return false; const a = I.scriviAppunti(I.raccogli(M, selId), docId);
       try { if (ev && ev.clipboardData) { const v = I.versioniAppunti(a); ev.clipboardData.setData('text/plain', v.testo || 'iris-appunti:' + a.id); ev.clipboardData.setData('text/html', v.html); ev.preventDefault(); } else if (navigator.clipboard) navigator.clipboard.writeText('iris-appunti:' + a.id).catch(() => {}); } catch (e) { /* */ }
       if (taglia && ed) elimina(selId, true); else UI.toast('Copiato'); return true;
     };
@@ -400,9 +407,10 @@
       ogg = ogg.map((o) => { const n = Object.assign({}, o, { x: o.x - x0, y: o.y - y0 }); delete n.voti; return n; });
       await I.salvaMioTemplate({ id: U.uid(), nome: nome.trim(), creato: U.ora(), oggetti: ogg, connettori: c.connettori.filter((e) => ids.has(e.da) && ids.has(e.a)) }); UI.toast('Template salvato in "I miei template"');
     };
-    const commentaSel = () => { if (selId.length) { setPann('commenti'); setFocus({ id: selId[0], nuovo: true }); } };
+    const scorciatoie = () => I.mostraScorciatoie({ ed, copia: puoEsportare });
+    const commentaSel = () => { if (puoCommentare && selId.length) { setPann('commenti'); setFocus({ id: selId[0], nuovo: true }); } };
     const api = {
-      ed, M, docId, io, annulla: () => M.um.undo(), ripeti: () => M.um.redo(), selezionaTutto, duplica, raggruppa: () => I.raggruppa(M, selId), separa: () => I.separa(M, selId), bloccaSblocca, cerca: () => setPann('cerca'), zoom, adatta, scorciatoie: I.mostraScorciatoie, esc,
+      ed, puoCommentare, puoCopiare: puoEsportare, M, docId, io, annulla: () => M.um.undo(), ripeti: () => M.um.redo(), selezionaTutto, duplica, raggruppa: () => I.raggruppa(M, selId), separa: () => I.separa(M, selId), bloccaSblocca, cerca: () => setPann('cerca'), zoom, adatta, scorciatoie, esc,
       modificaTesto, ordine: (av) => I.ordina(M, selId, av), haSelezione: () => selId.length > 0, muovi, fermaSegui, strumento: (s) => { if (s === 'seleziona' || s === 'mano' || ed) setStrumento(s); }, aggiungi: (t) => (t === 'cornice' ? aggiungiCornice() : aggiungi(t)), linea: () => creaLinea('dritta'), simili,
       haAppunti: () => !!I.leggiAppunti(), copia: () => copia(false), taglia: () => copia(true), incolla: () => incollaInterno(), commenta: commentaSel, elimina: () => elimina(selId), inGruppo: () => selOgg.some((n) => n.data.gruppo), nSel: () => selOgg.length, tuttiBloccati: () => selOgg.length > 0 && selOgg.every((n) => n.data.bloccato),
       allinea: (m) => I.allinea(M, selId, m), distribuisci: (a) => I.distribuisci(M, selId, a), griglia: () => I.disponiInGriglia(M, selId), colora: (k) => M.azione(() => selOgg.forEach((n) => { if (n.data.colore && !n.data.bloccato && ['postit', 'forma'].includes(n.type)) M.oggetti.aggiorna(n.id, { colore: k }); })),
@@ -423,7 +431,7 @@
     /* eventi del browser per gli appunti: copia, taglia e incolla anche da altre app (piano 161) */
     useEffect(() => {
       const ok = () => !I.fuocoInCampo() && !document.querySelector('.mfondo');
-      const c1 = (e) => { if (ok()) apiRef.current && copia(false, e); }, c2 = (e) => { if (ok() && ed) copia(true, e); };
+      const c1 = (e) => { if (ok() && puoEsportare) apiRef.current && copia(false, e); }, c2 = (e) => { if (ok() && ed) copia(true, e); };
       const p1 = (e) => {
         if (!ok() || !ed) return; const cd = e.clipboardData; if (!cd) return; const htmlTesto = cd.getData('text/html'), idA = I.idAppuntiDa(htmlTesto), a = I.leggiAppunti();
         if (idA && a && a.id === idA) { e.preventDefault(); return void incollaInterno(); }
@@ -493,6 +501,7 @@
     /* durante una votazione a voti nascosti nemmeno gli export mostrano i voti degli altri */
     const votiVisibili = () => { if (!(voto && voto.anonima)) return voti; const o = {}; Object.keys(voti).forEach((k) => { if (voti[k].includes(io)) o[k] = [io]; }); return o; };
     const menuEsporta = (e) => {
+      if (!puoEsportare) return;
       const f = (formato, ambito, extra) => () => I.esporta(Object.assign({ M, wrap: wrap.current, info, formato, ambito }, extra || {}));
       const corn = selOgg.length === 1 && selOgg[0].type === 'cornice' ? selOgg[0].data : null;
       UI.menu(e.currentTarget, [{ testo: 'Lavagna intera in PNG', ico: 'image', fai: f('png', 'tutto') }, { testo: 'Lavagna intera in PDF', ico: 'file', fai: f('pdf', 'tutto') }, '-',
@@ -507,8 +516,8 @@
       { testo: 'Mostra la griglia', ico: 'grid', attiva: griglia, fai: () => { I.salvaPref('griglia', !griglia); setGriglia(!griglia); } }, { testo: 'Mostra la minimappa', ico: 'image', attiva: mappa, fai: () => { I.salvaPref('mappa', !mappa); setMappa(!mappa); } },
       { testo: 'Mostra i cursori degli altri', ico: 'eye', attiva: mostraCursori, fai: () => { I.salvaPref('cursori', !mostraCursori); setMostraCursori(!mostraCursori); } }, { testo: 'Mostra gli autori dei post-it', ico: 'user', attiva: mostraAutori, fai: () => { I.salvaPref('autori', !mostraAutori); setMostraAutori(!mostraAutori); } },
       { testo: 'Suoni del timer', ico: 'timer', attiva: suoni, fai: () => { I.salvaPref('suoni', !suoni); setSuoni(!suoni); } }, { testo: 'Navigazione con il trackpad', ico: 'hand', attiva: nav === 'trackpad', fai: () => { const n = nav === 'mouse' ? 'trackpad' : 'mouse'; I.salvaPref('navigazione', n); setNav(n); } },
-      D.modo === 'prova' ? { testo: 'Simula collaboratori (prova)', ico: 'users', attiva: simula, fai: () => setSimula(!simula) } : null, '-',
-      { testo: 'Adatta allo schermo', ico: 'fit', fai: () => adatta(false) }, { testo: 'Scorciatoie da tastiera', ico: 'keyboard', fai: I.mostraScorciatoie }].filter(Boolean));
+      D.modo === 'prova' && !osp ? { testo: 'Simula collaboratori (prova)', ico: 'users', attiva: simula, fai: () => setSimula(!simula) } : null, '-',
+      { testo: 'Adatta allo schermo', ico: 'fit', fai: () => adatta(false) }, { testo: 'Scorciatoie da tastiera', ico: 'keyboard', fai: scorciatoie }].filter(Boolean));
     useEffect(() => {
       if (!simula) { if (I.simula) I.simula.ferma(); return; }
       const avvia = () => I.simula.avvia({ vista: vistaAttuale, visibili: () => { const v = vistaAttuale(); return M.oggetti.tutti().filter((o) => o.tipo !== 'ancora' && o.x < v.x + v.w && o.x + o.w > v.x && o.y < v.y + v.h && o.y + o.h > v.y).map((o) => o.id); } });
@@ -518,8 +527,8 @@
 
     /* ---------- contesti ---------- */
     const f = useRef({}); f.current = { aggiorna, aggiornaArco, eliminaArco, ancoreDi, trascinaAncore, rispondi, prossimoPostit, caricaCommenti };
-    const ctx = useMemo(() => ({ ed, io, ruolo, docId, aggiorna: (...a) => f.current.aggiorna(...a), aggiornaArco: (...a) => f.current.aggiornaArco(...a), eliminaArco: (...a) => f.current.eliminaArco(...a), ancoreDi: (e) => f.current.ancoreDi(e), trascinaAncore: (...a) => f.current.trascinaAncore(...a), rispondi: (...a) => f.current.rispondi(...a), prossimoPostit: (...a) => f.current.prossimoPostit(...a),
-      apriCommenti: (id, nuovo) => { setPann('commenti'); setFocus({ id, nuovo: !!nuovo }); }, ricarica: () => f.current.caricaCommenti(), inizioGesto: () => M.inizioGesto(), chiudiModTesto: (id) => setModTesto((m) => (m === id ? null : m)), chiudiModArco: () => setModArco(null) }), [ed, io, ruolo, docId, M]);
+    const ctx = useMemo(() => ({ ed, io, admin, ospite: osp, commenta: puoCommentare, esporta: puoEsportare, docId, aggiorna: (...a) => f.current.aggiorna(...a), aggiornaArco: (...a) => f.current.aggiornaArco(...a), eliminaArco: (...a) => f.current.eliminaArco(...a), ancoreDi: (e) => f.current.ancoreDi(e), trascinaAncore: (...a) => f.current.trascinaAncore(...a), rispondi: (...a) => f.current.rispondi(...a), prossimoPostit: (...a) => f.current.prossimoPostit(...a),
+      apriCommenti: (id, nuovo) => { if (!puoCommentare) return; setPann('commenti'); setFocus({ id, nuovo: !!nuovo }); }, ricarica: () => f.current.caricaCommenti(), inizioGesto: () => M.inizioGesto(), chiudiModTesto: (id) => setModTesto((m) => (m === id ? null : m)), chiudiModArco: () => setModArco(null) }), [ed, io, admin, osp, puoCommentare, puoEsportare, docId, M]);
     const vivo = useMemo(() => ({ voto: !!voto, anonima: !!(voto && voto.anonima), voti, risposte, nCommenti, unArcoSel, modArco, modTesto, mostraAutori }), [voto, voti, risposte, nCommenti, unArcoSel, modArco, modTesto, mostraAutori]);
 
     /* ---------- gruppi selezionati: contorno tratteggiato ---------- */
@@ -546,9 +555,9 @@
     const barraMulti = !voto && !pres && selOgg.length > 1;
     const miei = Object.keys(voti).filter((k) => voti[k].includes(io)).length;
     const vuota = !nodi.length;
-    const classeLav = 'lav' + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '');
+    const classeLav = 'lav' + (ed ? '' : ' sola') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '');
     return html`<${I.Ctx.Provider} value=${ctx}><${I.CtxVivo.Provider} value=${vivo}><div className=${classeLav} ref=${wrap} style=${seguito ? { '--col-seguito': seguito.colore } : undefined}
-        onPointerDownCapture=${(e) => { if (seguito && !e.target.closest('.segui-pill')) fermaSegui(); penGiu(e); }} onPointerMove=${(e) => { muoviCursore(e); penMuovi(e); }} onPointerUp=${penSu} onPointerLeave=${() => awareness.setLocalStateField('cursore', null)} onWheel=${() => { if (seguito) fermaSegui(); }}
+        onPointerDownCapture=${(e) => { if (seguito && !e.target.closest('.segui-pill')) fermaSegui(); penGiu(e); }} onPointerMove=${(e) => { muoviCursore(e); penMuovi(e); }} onPointerUp=${penSu} onPointerLeave=${() => pubblica('cursore', null)} onWheel=${() => { if (seguito) fermaSegui(); }}
         onDoubleClick=${(e) => { if (ed && !voto && !pennaAttiva && e.target.classList && e.target.classList.contains('react-flow__pane')) aggiungi('postit', null, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })); }}
         onDragOver=${(e) => { if (ed && e.dataTransfer && Array.from(e.dataTransfer.types).some((t) => t === 'Files' || t === 'iris/strumento')) { e.preventDefault(); if (!riceve) setRiceve(true); } }} onDragLeave=${(e) => { if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget)) setRiceve(false); }}
         onDrop=${(e) => { setRiceve(false); if (!ed) return; const dove = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }); if (e.dataTransfer.getData('iris/strumento') === 'postit') { e.preventDefault(); aggiungi('postit', null, dove); return; } const fs = Array.from(e.dataTransfer.files || []); if (fs.length) { e.preventDefault(); fs.forEach((x, i) => aggiungiFile(x, dove, i)); } }}>
@@ -565,7 +574,7 @@
         snapToGrid=${griglia} snapGrid=${GRID}>
         ${griglia ? html`<${Background} gap=${20} size=${1.2} />` : null}
         ${mappa ? html`<${MiniMap} pannable=${true} zoomable=${true} nodeColor=${(n) => n.data.colore || '#C9D1D3'} />` : null}
-        <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie: I.mostraScorciatoie }} pannCornici=${pann === 'cornici'} />
+        <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie }} pannCornici=${pann === 'cornici'} />
         <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} guide=${guide} lampo=${lampo} vaiDa=${vaiDa} />
         ${pennaAttiva ? html`<${ViewportPortal}><svg className="pen-anteprima" style=${{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}><path ref=${anteprima} d="" fill="none" style=${{ stroke: I.vivo(pen.colore) }} strokeWidth=${strumento === 'evid' ? 16 : pen.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${strumento === 'evid' ? 0.35 : 1} /></svg><//>` : null}
         ${barraUna ? html`<${I.BarraOggetto} n=${sel[0]} a=${{ duplica, elimina: () => elimina(selId), blocca: (s) => I.blocca(M, selId, s), azzeraRisposte: api.azzeraRisposte, menuAltro }} />` : null}
@@ -587,24 +596,26 @@
         <hr /><button title="Annulla (Ctrl+Z)" aria-label="Annulla" disabled=${!pile[0]} onClick=${() => M.um.undo()}><${Ico} n="undo" /><small>Annulla</small></button>
         <button title="Ripeti (Ctrl+Maiusc+Z)" aria-label="Ripeti" disabled=${!pile[1]} onClick=${() => M.um.redo()}><${Ico} n="redo" /><small>Ripeti</small></button><span className="si"><${Info} id="strumenti" /></span></div>` : null}
       <div className="azlav">
-        <${I.Presenza} awareness=${awareness} a=${{ ed, segui, vaiDa, portaTutti, smettiRichiamo: () => awareness.setLocalStateField('richiamo', null) }} />
-        <${I.Timer} timer=${sess.timer} ed=${ed} a=${timerA} /><${I.MenuReazioni} reagisci=${reagisci} />
+        <${I.Presenza} awareness=${awareness} a=${{ ed, segui, vaiDa, portaTutti, smettiRichiamo: () => pubblica('richiamo', null) }} />
+        <${I.Timer} timer=${sess.timer} ed=${ed} a=${timerA} />${osp ? null : html`<${I.MenuReazioni} reagisci=${reagisci} />`}
         ${ed ? html`<button className=${'btn sm' + (voto ? ' attivo' : '')} onClick=${() => (voto ? setPann('voti') : (sess.risultati && pann !== 'voti' ? setPann('voti') : avviaVoto()))}><${Ico} n="star" /><span className="solo-l">${voto ? 'Votazione attiva' : 'Vota'}</span></button>` : (sess.risultati || voto ? html`<button className="btn sm" onClick=${() => setPann('voti')}><${Ico} n="star" /><span className="solo-l">Voti</span></button>` : null)}
-        <button className=${'btn sm' + (pann === 'commenti' ? ' attivo' : '')} onClick=${() => { setPann(pann === 'commenti' ? null : 'commenti'); setFocus(null); }}><${Ico} n="chat" /><span className="solo-l">Commenti</span>${commenti.filter((x) => !x.risolto).length ? html`<span className="cnt">${commenti.filter((x) => !x.risolto).length}</span>` : null}</button>
-        <button className=${'btn sm' + (pann === 'versioni' ? ' attivo' : '')} onClick=${() => setPann(pann === 'versioni' ? null : 'versioni')}><${Ico} n="clock" /><span className="solo-l">Versioni</span></button>
+        ${puoCommentare ? html`<button className=${'btn sm' + (pann === 'commenti' ? ' attivo' : '')} onClick=${() => { setPann(pann === 'commenti' ? null : 'commenti'); setFocus(null); }}><${Ico} n="chat" /><span className="solo-l">Commenti</span>${commenti.filter((x) => !x.risolto).length ? html`<span className="cnt">${commenti.filter((x) => !x.risolto).length}</span>` : null}</button>` : null}
+        ${osp ? null : html`<button className=${'btn sm' + (pann === 'versioni' ? ' attivo' : '')} onClick=${() => setPann(pann === 'versioni' ? null : 'versioni')}><${Ico} n="clock" /><span className="solo-l">Versioni</span></button>`}
         <button className="btn sm" onClick=${avviaPres} title="Presenta"><${Ico} n="play" /><span className="solo-l">Presenta</span></button>
-        <button className="btn sm" data-pop="" onClick=${menuEsporta}><${Ico} n="down" /><span className="solo-l">Esporta</span></button>
+        ${puoEsportare ? html`<button className="btn sm" data-pop="" onClick=${menuEsporta}><${Ico} n="down" /><span className="solo-l">Esporta</span></button>` : null}
         <button className="ib0" data-pop="" title="Vista" aria-label="Vista" onClick=${menuVista}><${Ico} n="menu" /></button><${Info} id="lavagna" />
       </div>
       ${seguito ? html`<div className="segui-pill" style=${{ borderColor: seguito.colore }}>Stai seguendo ${seguito.nome} <button className="btn sm" onClick=${fermaSegui}>Smetti</button></div>` : null}
       <${I.PillolaPresentatore} awareness=${awareness} nascosta=${!!pres || !!seguito} segui=${segui} />
       ${riceve ? html`<div className="drop-msg">Rilascia per aggiungere</div>` : null}
-      ${vuota && !pres ? html`<div className="suggerimento">${ed ? html`<p>${(tocco ? 'Tocca due volte la lavagna' : 'Doppio clic sulla lavagna') + ' per un post-it, oppure scegli uno strumento o un template dalla barra.'}</p><div className="sug-az"><button className="btn sm" onClick=${() => aggiungi('postit')}>Scrivi la prima idea</button></div>` : 'La lavagna è vuota: quando qualcuno aggiunge qualcosa lo vedi comparire qui.'}</div>` : null}
-      ${voto ? html`<${I.BandaVoto} voto=${voto} miei=${miei} awareness=${awareness} finiti=${sess.finiti} io=${io} ed=${ed} puoGestire=${ed && (voto.da === io || ruolo === 'proprietario')} a=${{ hoFinito: () => sessione(() => M.sessione.set('finito|' + io, voto.id)), termina: terminaVoto }} />` : null}
+      ${colleg !== 'pronta' && !pres ? html`<div className=${'stato-osp' + (vuota ? ' centro' : '')} role="status">${colleg === 'pieno' ? html`<p><b>Troppe persone stanno leggendo questa lavagna con il link.</b> ${vuota ? 'Appena si libera un posto si apre da sola.' : 'Quello che vedi può non essere aggiornato: appena si libera un posto riprende da sola.'}</p><button className="btn sm" onClick=${() => location.reload()}>Riprova ora</button>`
+        : colleg === 'collego' ? html`<p>Collego la lavagna...</p>` : html`<p><b>Collegamento interrotto.</b> ${vuota ? 'La lavagna si apre appena torna.' : 'Quello che vedi può non essere aggiornato: riprende da sola appena torna.'}</p>`}</div>` : null}
+      ${vuota && !pres && colleg === 'pronta' ? html`<div className="suggerimento">${ed ? html`<p>${(tocco ? 'Tocca due volte la lavagna' : 'Doppio clic sulla lavagna') + ' per un post-it, oppure scegli uno strumento o un template dalla barra.'}</p><div className="sug-az"><button className="btn sm" onClick=${() => aggiungi('postit')}>Scrivi la prima idea</button></div>` : 'La lavagna è vuota: quando qualcuno aggiunge qualcosa lo vedi comparire qui.'}</div>` : null}
+      ${voto ? html`<${I.BandaVoto} voto=${voto} miei=${miei} awareness=${awareness} finiti=${sess.finiti} io=${io} ed=${ed} puoGestire=${ed && (voto.da === io || admin)} a=${{ hoFinito: () => sessione(() => M.sessione.set('finito|' + io, voto.id)), termina: terminaVoto }} />` : null}
       ${pres ? html`<${I.BarraPresentazione} i=${pres.i} n=${pres.lista.length} avanti=${() => vaiPres(1)} indietro=${() => vaiPres(-1)} esci=${esciPres} />` : null}
-      ${pann === 'commenti' ? html`<${I.PannelloCommenti} commenti=${commenti} M=${M} focus=${focus} setFocus=${setFocus} docId=${docId} ruolo=${ruolo} vai=${vaiOggetto} chiudi=${() => setPann(null)} />` : null}
-      ${pann === 'voti' ? html`<${I.PannelloVoti} voto=${sess.voto} risultati=${sess.risultati} voti=${voti} M=${M} ed=${ed} ruolo=${ruolo} vai=${vaiOggetto} nuova=${avviaVoto} azzera=${async () => { if (await UI.conferma('Azzera i voti', 'Tutti i voti su tutti gli oggetti verranno tolti.', 'Azzera', true)) M.azzeraVoti(); }} chiudi=${() => setPann(null)} />` : null}
-      ${pann === 'versioni' ? html`<${I.PannelloVersioni} docId=${docId} ed=${ed} salva=${salvaVersione} ripristina=${ripristina} chiudi=${() => setPann(null)} />` : null}
+      ${pann === 'commenti' && puoCommentare ? html`<${I.PannelloCommenti} commenti=${commenti} M=${M} focus=${focus} setFocus=${setFocus} docId=${docId} vai=${vaiOggetto} chiudi=${() => setPann(null)} />` : null}
+      ${pann === 'voti' ? html`<${I.PannelloVoti} voto=${sess.voto} risultati=${sess.risultati} voti=${voti} M=${M} ed=${ed} admin=${admin} vai=${vaiOggetto} nuova=${avviaVoto} azzera=${async () => { if (await UI.conferma('Azzera i voti', 'Tutti i voti su tutti gli oggetti verranno tolti.', 'Azzera', true)) M.azzeraVoti(); }} chiudi=${() => setPann(null)} />` : null}
+      ${pann === 'versioni' && !osp ? html`<${I.PannelloVersioni} docId=${docId} ed=${ed} salva=${salvaVersione} ripristina=${ripristina} chiudi=${() => setPann(null)} />` : null}
       ${pann === 'cornici' ? html`<${I.PannelloCornici} cornici=${cornici} ed=${ed} vai=${(f) => { vaiOggetto(f.id); }} presenta=${avviaPres} sposta=${(i, d) => { const l = cornici.slice(), x = l.splice(i, 1)[0]; l.splice(i + d, 0, x); M.azione(() => l.forEach((f, k) => M.oggetti.aggiorna(f.id, { ordine: k + 1 }))); }} chiudi=${() => setPann(null)} />` : null}
       ${pann === 'cerca' ? html`<${I.PannelloCerca} M=${M} vai=${(r) => { if (r.tipo === 'o') vaiOggetto(r.id); else { const e = M.connettori.leggi(r.id); if (e) inquadra([e.da, e.a]); } }} chiudi=${() => setPann(null)} />` : null}
     </div><//><//>`;
@@ -619,6 +630,7 @@
     root.render(html`<${ReactFlowProvider}><${Lavagna} conn=${conn} info=${info} /><//>`);
     /* alla chiusura l'anteprima per la pagina iniziale segue il contenuto (piano 377); resta sul dispositivo */
     const anteprima = () => { try { const c = I.modello(conn.doc, { senzaUndo: true }).contenuto(), k = 'ianteprima:' + info.id; (c.oggetti.length ? N.KV.set(k, I.anteprima(c, 160, 100)) : N.KV.del(k)).catch(() => {}); } catch (e) { /* l'anteprima è un di più */ } };
-    return { chiudi() { anteprima(); root.unmount(); conn.chiudi(); } };
+    /* chi legge con un link non ha una pagina iniziale: della lavagna non gli resta nulla sul dispositivo. I menu aperti si chiudono con la lavagna */
+    return { chiudi() { UI.chiudiPop(); if (!N.Shell.permessi(info).ospite) anteprima(); root.unmount(); conn.chiudi(); } };
   };
 })(window.N = window.N || {});

@@ -92,8 +92,8 @@
   };
   /* la lavagna in un file: un backup con un solo documento, da reimportare con "Ripristina da file" */
   I.esportaFile = async (info, esportaContenuto) => {
-    const cont = await esportaContenuto({ id: info.id }), u = N.Shell.utente;
-    const dati = { formato: 'nautargo-backup', versione: 1, app: 'iris', data: U.ora(), utente: u.email, documenti: [{ documento: { id: info.id, titolo: info.titolo, creato: info.creato, modificato: info.modificato, ruolo: info.ruolo }, contenuto: cont }] };
+    const cont = await esportaContenuto({ id: info.id }), u = N.Shell.utente || {};
+    const dati = { formato: 'nautargo-backup', versione: 1, app: 'iris', data: U.ora(), utente: u.email || '', documenti: [{ documento: { id: info.id, titolo: info.titolo, creato: info.creato, modificato: info.modificato, ruolo: info.ruolo }, contenuto: cont }] };
     if (await I.consegna(JSON.stringify(dati, null, 1), nomeFile(info) + '.json', 'application/json') === 'scaricato') UI.toast('Lavagna salvata in un file');
   };
 })(window.N = window.N || {});

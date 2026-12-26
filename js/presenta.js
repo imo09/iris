@@ -28,7 +28,7 @@
       <button className="btn sm pri" onClick=${presenta}><${Ico} n="play" />Presenta</button>
       <p className="muted small">Le cornici sono le diapositive, nell'ordine qui sotto. Un clic inquadra la cornice.</p>
       <div className="plista">${cornici.length ? cornici.map((f, i) => html`<div key=${f.id} className="pcorn"><button className="pcorn-b" onClick=${() => vai(f)}><b>${i + 1}</b><span className="pv-c" style=${{ background: f.colore }} /><span className="pv-t">${f.testo || 'Cornice senza titolo'}</span></button>
-        ${ed ? html`<button className="ib0" disabled=${i === 0} aria-label="Sposta su" title="Sposta su" onClick=${() => sposta(i, -1)}><span style=${{ display: 'inline-flex', transform: 'rotate(180deg)' }}><${Ico} n="chevd" /></span></button><button className="ib0" disabled=${i === cornici.length - 1} aria-label="Sposta giù" title="Sposta giù" onClick=${() => sposta(i, 1)}><${Ico} n="chevd" /></button>` : null}</div>`) : html`<p className="muted small">Nessuna cornice. Aggiungine una dalla barra degli strumenti.</p>`}</div></aside>`;
+        ${ed ? html`<button className="ib0" disabled=${i === 0} aria-label="Sposta su" title="Sposta su" onClick=${() => sposta(i, -1)}><span style=${{ display: 'inline-flex', transform: 'rotate(180deg)' }}><${Ico} n="chevd" /></span></button><button className="ib0" disabled=${i === cornici.length - 1} aria-label="Sposta giù" title="Sposta giù" onClick=${() => sposta(i, 1)}><${Ico} n="chevd" /></button>` : null}</div>`) : html`<p className="muted small">${ed ? 'Nessuna cornice. Aggiungine una dalla barra degli strumenti.' : 'Nessuna cornice: per ora non c\'è nulla da presentare.'}</p>`}</div></aside>`;
   };
   I.BarraPresentazione = function BarraPresentazione({ i, n, avanti, indietro, esci }) {
     return html`<div className="bpres" role="navigation" aria-label="Presentazione"><button className="bo" onClick=${indietro} aria-label="Indietro" disabled=${i === 0}>‹</button><b>${i + 1} / ${n}</b><button className="bo" onClick=${avanti} aria-label="Avanti" disabled=${i === n - 1}>›</button><button className="btn sm" onClick=${esci}>Esci</button></div>`;
@@ -52,5 +52,6 @@
       <div className="plista">${ris.map((r, i) => html`<button key=${r.id} className=${'pvoto' + (i === k ? ' on' : '')} onClick=${() => vaiA(i)}><span className="chip">${r.nome}</span><span className="pv-t">${r.testo.slice(0, 50)}</span></button>`)}</div></aside>`;
   };
 
-  I.mostraScorciatoie = () => UI.modale('<h2>Scorciatoie da tastiera</h2><table class="scort">' + I.SCORCIATOIE.map((r) => '<tr><th>' + U.esc(r[0]) + '</th><td>' + U.esc(r[1]) + '</td></tr>').join('') + '</table>', { classe: 'media' });
+  /* solo le scorciatoie che la persona può usare: tutte a chi modifica; a chi non modifica quelle per guardare, più la copia se può esportare */
+  I.mostraScorciatoie = (puo) => UI.modale('<h2>Scorciatoie da tastiera</h2><table class="scort">' + I.SCORCIATOIE.filter((r) => !r[2] || (r[2] === 'ed' ? puo.ed : r[2] === 'sola' ? !puo.ed : !puo.ed && puo.copia)).map((r) => '<tr><th>' + U.esc(r[0]) + '</th><td>' + U.esc(r[1]) + '</td></tr>').join('') + '</table>', { classe: 'media' });
 })(window.N = window.N || {});
