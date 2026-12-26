@@ -551,7 +551,8 @@ const API = {
     const perDoc = {}; mem.results.forEach((m) => { (perDoc[m.documento] = perDoc[m.documento] || []).push(m.utente); });
     return docs.results.filter((d) => d.proprietario === u.id || livello(d.m_ruolo) >= 0).map((d) => Object.assign(documento(d, d.proprietario === u.id ? 'admin' : d.m_ruolo, u.id), { membri: [d.proprietario].concat(perDoc[d.id] || []) }));
   },
-  'documenti.apri': async (c, id) => (await legge(c, id)).d,
+  /* l'ospite che ha solo il codice del suo link non conosce l'identificativo: senza identificativo riceve il documento del suo codice (e solo quello) */
+  'documenti.apri': async (c, id) => (!c.token && c.lettura && (id === null || id === undefined || id === '') ? await ospite(c) : await legge(c, id)).d,
   'documenti.crea': async (c, app, titolo) => {
     const u = await devoEssere(c); if (typeof app !== 'string' || !ha(APP, app)) throw new Err('app', 'App sconosciuta');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM documenti WHERE proprietario = ?', u.id)).n >= CFG.docMax) throw new Err('limite', 'Hai raggiunto il numero massimo di documenti');
