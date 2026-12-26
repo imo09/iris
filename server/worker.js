@@ -6,20 +6,32 @@
 import { DurableObject } from 'cloudflare:workers';
 
 const CFG = {
-  cifre: 6, durataMin: 10, attesaSec: 60, tentativi: 5, codiciOra: 6, emailGiorno: 280, sessioneGiorni: 60,
+  cifre: 6, durataMin: 10, attesaSec: 60, tentativi: 5, codiciOra: 6, sessioneGiorni: 60,
   fileMax: 5 * 1024 * 1024, fileDocMax: 100 * 1024 * 1024, corpoMax: 8 * 1024 * 1024, rigaMax: 1000000,
-  docMax: 1000, contattiMax: 500, opsMax: 5000, emailNuoveGiorno: 150, codiciIpGiorno: 30, fileUtenteMax: 1024 * 1024 * 1024,
-  visteMax: 100, invitiMax: 50, commentiMax: 3000, righeMax: 60000, storicoValore: 2000, yupMax: 20000, upMax: 16 * 1024 * 1024, awMax: 65536, verificaMs: 300000,
+  docMax: 1000, contattiMax: 500, opsMax: 5000, fileUtenteMax: 1024 * 1024 * 1024,
+  visteMax: 100, invitiMax: 50, commentiMax: 3000, righeMax: 60000, storicoValore: 2000, yupMax: 20000, upMax: 16 * 1024 * 1024, awMax: 65536,
+  /* tempo reale: ogni quanto l'oggetto del documento ricontrolla chi è collegato (sessione, ruolo, link di lettura, cestino); quante volte in 10 secondi
+     una connessione può farsi mandare lo stato intero della lavagna (ospite e collaboratore); in quanti rami si divide il giro tra i documenti */
+  verificaMs: 300000, salutiMs: 10000, salutiOspite: 3, salutiMembro: 8, rami: 5,
   /* password: giri dell'impronta sul server, errori prima del blocco e sua durata, minuti in cui una sessione nata da un codice può impostarla
      senza quella attuale, avvisi per email al giorno. La fatica contro chi indovina la fanno i 600.000 giri nel browser: qui i giri sono pochi
      perché l'accesso resti nei 10 millisecondi di calcolo del piano gratuito di Cloudflare (10.000 giri ne chiedono circa 2; il massimo dei Worker è 100.000) */
   giri: 10000, errori: 5, bloccoMin: 15, recenteMin: 10, avvisiGiorno: 3,
+  /* prove di password contemporanee oltre il limite: quante volte aspettano il loro turno prima di rinunciare */
+  turni: 6,
   /* sessioni: durata di quella breve, ogni quanto si annota l'ultimo uso, quante per persona; durata del lasciapassare tra le app */
   breveOre: 12, vistoMs: 300000, sessioniMax: 50, passaSec: 30,
-  /* inviti via email: quanti al giorno per persona e in tutto (il resto del tetto giornaliero resta ai codici di accesso), ore prima di un nuovo invio
-     alla stessa coppia documento e indirizzo; ospiti collegati per documento; righe di registro per documento; documenti per pagina della gestione */
-  invitiGiorno: 20, invitiEmailGiorno: 100, rinvioOre: 24, ospitiMax: 50, registroMax: 500, registroLetto: 200, gestionePagina: 50
+  /* inviti via email: quanti al giorno per persona, ore prima di un nuovo invio alla stessa coppia documento e indirizzo; ospiti collegati per documento;
+     righe di registro per documento e righe lette; documenti per pagina della gestione */
+  invitiGiorno: 20, rinvioOre: 24, ospitiMax: 50, registroMax: 500, registroLetto: 200, gestionePagina: 50,
+  /* pulizia: righe cancellate al più da ogni istruzione a ogni passaggio; giorni in cui resta il registro di un documento eliminato per sempre dal master */
+  puliziaMax: 5000, tracciaGiorni: 365
 };
+/* tetti giornalieri delle email (il piano gratuito di Brevo ne concede 300 al giorno). email: tutte; nuove: codici verso indirizzi senza conto;
+   note: codici verso indirizzi con un conto (senza tetto proprio); rete: codici chiesti da una stessa rete; inviti e avvisi (di cambio password):
+   quote proprie dentro il totale, che non possono superare.
+   Ai codici di accesso restano quindi sempre almeno 280 - 100 - 40 = 140 invii al giorno */
+const TETTI = { email: 280, nuove: 150, note: Infinity, rete: 30, inviti: 100, avvisi: 40 };
 const APP = { iris: { nome: 'iris', url: 'https://iris.nautargo.com' }, zeno: { nome: 'zeno', url: 'https://zeno.nautargo.com' } };
 /* ruoli sul documento, in ordine crescente. Il titolare è un Admin con un contrassegno: è la colonna documenti.proprietario e non ha
    una riga tra i membri. I link con ruolo portano solo a Lettore o Editor */
@@ -30,19 +42,25 @@ const livello = (r) => RUOLI.indexOf(r);
 const grado = (col) => 'CASE ' + col + ' WHEN \'admin\' THEN 2 WHEN \'editor\' THEN 1 ELSE 0 END';
 const EMAIL_OK = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const CHIAVE_OK = /^[0-9a-f]{64}$/;
-const STATO = { accesso: 401, credenziali: 401, permesso: 403, origine: 403, assente: 404, attesa: 429, peso: 413, config: 503, cestino: 409, esiste: 409, spenta: 409 };
+const STATO = { accesso: 401, credenziali: 401, permesso: 403, origine: 403, assente: 404, attesa: 429, peso: 413, config: 503, riprova: 503, cestino: 409, esiste: 409, spenta: 409 };
 
 class Err extends Error { constructor(codice, msg, extra) { super(msg); this.codice = codice; Object.assign(this, extra || {}); } }
 
 const ora = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
-const testo = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+const pausa = (ms) => new Promise((si) => setTimeout(si, ms));
+/* ciò che arriva dal client può avere qualunque forma. Dove serve un testo vale un testo, oppure un numero scritto in cifre; dove serve un numero
+   vale un numero finito, anche scritto come testo. Tutto il resto (oggetti, elenchi, vero e falso, niente) conta come vuoto: nessun valore viene mai
+   convertito alla cieca, perché un oggetto può non avere un modo di diventare testo */
+const stringa = (v) => typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
+const numero = (v) => typeof v === 'number' ? (Number.isFinite(v) ? v : 0) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v) ? +v : 0;
+const testo = (v, max) => stringa(v).trim().slice(0, max);
 /* identificativi che arrivano dal client: solo lettere, cifre, trattino e trattino basso, mai nomi speciali degli oggetti */
 const chiave = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(s) && s !== '__proto__' && s !== 'constructor' && s !== 'prototype';
 const ha = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 /* i campi che finiscono in classi e stili delle pagine hanno una forma obbligata */
 const formaOk = (d, colonna) => (d.tipo === undefined || d.tipo === null || (typeof d.tipo === 'string' && (colonna ? /^[a-z0-9_-]{1,30}$/ : /^[A-Za-z0-9_.+\/ -]{0,100}$/).test(d.tipo))) && (d.colore === undefined || d.colore === null || (typeof d.colore === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(d.colore))) &&
-  (d.opzioni === undefined || (Array.isArray(d.opzioni) && d.opzioni.length <= 200 && d.opzioni.every((o) => o && typeof o === 'object' && chiave(String(o.id)) && formaOk({ colore: o.colore }))));
+  (d.opzioni === undefined || (Array.isArray(d.opzioni) && d.opzioni.length <= 200 && d.opzioni.every((o) => o && typeof o === 'object' && chiave(stringa(o.id)) && formaOk({ colore: o.colore }))));
 const ipChiave = (ip) => ip.indexOf(':') >= 0 ? ip.split(':').slice(0, 4).join(':') : ip; /* per IPv6 conta il blocco /64 */
 const ALFA = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 function casuale(n, alfabeto) {
@@ -75,6 +93,9 @@ const stanza = (env, id) => { const g = env.GIURISDIZIONE, ns = g && g !== 'no' 
 const esito = (x) => { if (x && x.errore) throw new Err(x.errore[0], x.errore[1]); return x; };
 
 async function freno(f, k) { if (!f) return; const { success } = await f.limit({ key: k }); if (!success) throw new Err('attesa', 'Troppe richieste: riprova tra un minuto', { attesa: 60 }); }
+/* freno generale, una volta per richiesta (chiamata o apertura del tempo reale): per persona se la sessione vale, altrimenti per rete.
+   Vale quindi anche per gli ospiti, per le chiamate senza credenziali e per quelle con un gettone che non esiste */
+async function frenoGenerale(c) { const u = c.token ? await io(c) : null; await freno(c.env.FRENO, u ? u.id : 'o:' + ipChiave(c.ip || 'locale')); }
 
 /* sessione e ruoli */
 async function io(c) {
@@ -85,13 +106,16 @@ async function io(c) {
   /* c.s: la sessione di questa chiamata (h è l'impronta del gettone, id l'identificativo pubblico) */
   c.s = r ? { h, id: r.s_id, scade: r.s_scade, persistente: !!r.s_persistente, verifica: r.s_verifica } : null;
   /* l'ultimo uso si annota ogni pochi minuti; solo la sessione persistente si rinnova, quella breve tiene la scadenza di nascita.
-     Le sessioni nate prima della 0.7 ricevono app ed etichetta al primo uso */
-  if (r && (adesso - r.s_visto > CFG.vistoMs || (!r.s_app && c.app))) await fai(c.env, 'UPDATE sessioni SET visto = ?1, scade = CASE WHEN persistente = 1 THEN ?2 ELSE scade END, app = CASE WHEN app = \'\' THEN ?3 ELSE app END, etichetta = CASE WHEN etichetta = \'\' THEN ?4 ELSE etichetta END WHERE token = ?5', adesso, adesso + CFG.sessioneGiorni * 86400000, c.app || '', etichetta(c.ua), h);
+     Le sessioni nate con il Worker della 0.6 ricevono al primo uso l'identificativo pubblico, l'app e l'etichetta */
+  if (r && (adesso - r.s_visto > CFG.vistoMs || (!r.s_app && c.app) || !r.s_id)) {
+    const x = await uno(c.env, 'UPDATE sessioni SET visto = ?1, scade = CASE WHEN persistente = 1 THEN ?2 ELSE scade END, app = CASE WHEN app = \'\' THEN ?3 ELSE app END, etichetta = CASE WHEN etichetta = \'\' THEN ?4 ELSE etichetta END, id = CASE WHEN id = \'\' THEN ?6 ELSE id END WHERE token = ?5 RETURNING id', adesso, adesso + CFG.sessioneGiorni * 86400000, c.app || '', etichetta(c.ua), h, uid().replace(/-/g, ''));
+    if (x) c.s.id = x.id;
+  }
   return (c.u = profilo(r, c.env));
 }
 async function devoEssere(c) { const u = await io(c); if (!u) throw new Err('accesso', 'Accesso richiesto'); return u; }
 const NO_RUOLO = 'Il tuo ruolo su questo documento non consente l\'operazione';
-const rigaDoc = (c, docId, uid) => uno(c.env, 'SELECT d.*, m.ruolo AS m_ruolo FROM documenti d LEFT JOIN membri m ON m.documento = d.id AND m.utente = ?2 WHERE d.id = ?1', String(docId), uid);
+const rigaDoc = (c, docId, uid) => uno(c.env, 'SELECT d.*, m.ruolo AS m_ruolo FROM documenti d LEFT JOIN membri m ON m.documento = d.id AND m.utente = ?2 WHERE d.id = ?1', docId, uid);
 /* contenuto e funzioni del documento: conta solo il ruolo vero della persona (il master, se non si è aggiunto, qui non passa) */
 async function serve(c, docId, minimo) {
   const u = await devoEssere(c), d = await rigaDoc(c, docId, u.id);
@@ -112,17 +136,33 @@ async function gestisce(c, docId, minimo) {
   return { u, r, d: documento(d, r, u.id), capo: tit || !!u.master, veste: u.master && !tit ? 1 : 0, vero };
 }
 /* registro delle azioni di gestione di un documento: chi, quando, cosa, e se in veste di master. Restano le più recenti */
+const rigaRegistro = (env, docId, u, veste, azione, dettaglio) => env.DB.prepare('INSERT INTO registro (documento, il, chi, nome, master, azione, dettaglio) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(docId, ora(), u.id, chiama(u) === 'Utente' ? '' : chiama(u), veste ? 1 : 0, azione, testo(dettaglio, 300));
 const annota = (env, docId, u, veste, azione, dettaglio) => env.DB.batch([
-  env.DB.prepare('INSERT INTO registro (documento, il, chi, nome, master, azione, dettaglio) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(String(docId), ora(), u.id, chiama(u) === 'Utente' ? '' : chiama(u), veste ? 1 : 0, azione, testo(dettaglio, 300)),
-  env.DB.prepare('DELETE FROM registro WHERE documento = ?1 AND id <= (SELECT id FROM registro WHERE documento = ?1 ORDER BY id DESC LIMIT 1 OFFSET ' + CFG.registroMax + ')').bind(String(docId))
+  rigaRegistro(env, docId, u, veste, azione, dettaglio),
+  env.DB.prepare('DELETE FROM registro WHERE documento = ?1 AND id <= (SELECT id FROM registro WHERE documento = ?1 ORDER BY id DESC LIMIT 1 OFFSET ' + CFG.registroMax + ')').bind(docId)
 ]);
-const leggiRegistro = async (env, docId) => (await tutti(env, 'SELECT g.il, g.chi, g.nome, g.master, g.azione, g.dettaglio, p.nome AS oggi FROM registro g LEFT JOIN profili p ON p.id = g.chi WHERE g.documento = ? ORDER BY g.id DESC LIMIT ' + CFG.registroLetto, String(docId)))
-  .map((g) => ({ quando: g.il, chi: { utente: g.chi, nome: g.oggi || g.nome || 'Utente' }, master: !!g.master, azione: g.azione, dettaglio: g.dettaglio }));
+const vociRegistro = (righe) => righe.map((g) => Object.assign({ quando: g.il, chi: { utente: g.chi, nome: g.oggi || g.nome || 'Utente' }, master: !!g.master, azione: g.azione, dettaglio: g.dettaglio }, g.documento === undefined ? {} : { documento: g.documento, titolo: g.titolo || '' }));
+const leggiRegistro = async (env, docId) => vociRegistro(await tutti(env, 'SELECT g.il, g.chi, g.nome, g.master, g.azione, g.dettaglio, p.nome AS oggi FROM registro g LEFT JOIN profili p ON p.id = g.chi WHERE g.documento = ? ORDER BY g.id DESC LIMIT ' + CFG.registroLetto, docId));
 /* per le scritture: un documento nel cestino non si modifica finché non viene ripristinato */
 async function scrive(c, docId, minimo) { const x = await serve(c, docId, minimo); if (x.d.eliminato) throw new Err('cestino', 'Il documento è nel cestino: ripristinalo per modificarlo'); return x; }
 const avvisa = (c, docId, cosa) => stanza(c.env, docId).avvisa({ t: 'dati', cosa, da: c.u ? c.u.id : null }, c.tab);
-const ruoliCambiati = (c, docId) => stanza(c.env, docId).ruoliCambiati(String(docId), c.tab);
-const tocca = (c, docId) => fai(c.env, 'UPDATE documenti SET modificato = ? WHERE id = ?', ora(), String(docId));
+const ruoliCambiati = (c, docId) => stanza(c.env, docId).ruoliCambiati(docId, c.tab);
+const tocca = (c, docId) => fai(c.env, 'UPDATE documenti SET modificato = ? WHERE id = ?', ora(), docId);
+/* giro tra i documenti: consegna a ogni oggetto Documento dell'elenco il suo compito ({ ses, fuori, ruoli, tab, via }: sessioni chiuse, ospiti da
+   scollegare, ruoli cambiati, contenuto da cancellare), per quanti siano. Chi lo avvia (il Worker, o un oggetto) chiama solo il primo documento di
+   pochi rami e gli affida il resto del ramo, che quello divide a sua volta: nessuno supera le 50 richieste interne per invocazione del piano
+   gratuito, e con 5 rami a ogni passaggio mille documenti si raggiungono in 5 passaggi. Se un oggetto non risponde, il suo ramo passa al
+   documento successivo. Restituisce i documenti rimasti senza consegna */
+async function giro(env, compiti) {
+  const n = Math.min(CFG.rami, compiti.length), rami = Array.from({ length: n }, () => []); compiti.forEach((x, i) => rami[i % n].push(x));
+  return (await Promise.all(rami.map(async (ramo) => {
+    const saltati = [];
+    for (let i = 0; i < ramo.length && saltati.length < 2; i++) {
+      try { return saltati.concat(await stanza(env, ramo[i][0]).giro(ramo[i][0], ramo[i][1], ramo.slice(i + 1))); } catch (e) { console.error('giro', e && e.name); saltati.push(ramo[i][0]); }
+    }
+    return ramo.map((x) => x[0]);
+  }))).flat();
+}
 /* aggiunge una persona al documento; se intanto c'è già, il ruolo può solo salire */
 const mettiMembro = (env, docId, utente, ruolo) => env.DB.prepare('INSERT INTO membri (documento, utente, ruolo, dal) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(documento, utente) DO UPDATE SET ruolo = excluded.ruolo WHERE ' + grado('excluded.ruolo') + ' > ' + grado('membri.ruolo')).bind(docId, utente, ruolo, ora());
 
@@ -158,34 +198,54 @@ async function spedisci(env, a, oggetto, corpo, tag) {
   /* nei log solo lo stato e la sigla dell'errore: mai indirizzi o contenuti */
   if (!r.ok) { let sigla = ''; try { sigla = String((await r.json()).code || '').slice(0, 40); } catch (e) { /* */ } console.error('brevo', r.status, sigla); throw new Err('email', 'Non riesco a inviare l\'email in questo momento: riprova tra poco'); }
 }
-/* i contatori dei giorni passati si cancellano: indirizzi di rete e identificativi non restano oltre la giornata */
-const scordaContatori = (env, giorno) => fai(env, 'DELETE FROM contatori WHERE ' + ['email', 'nuove', 'ip', 'avviso', 'inviti'].map((k, i) => '(chiave LIKE \'' + k + ':%\' AND chiave < ?' + (i + 1) + ')').join(' OR '), 'email:' + giorno, 'nuove:' + giorno, 'ip:' + giorno, 'avviso:' + giorno, 'inviti:' + giorno);
+/* contatori del giorno: la chiave comincia con la data, così la pulizia toglie con una sola condizione quelli dei giorni passati
+   (indirizzi di rete e identificativi non restano oltre la giornata). In modalità prova una chiamata può contare in uno spazio suo */
+const oggi = (c, nome) => ora().slice(0, 10) + '|' + (c.prova ? '~' + c.prova.spazio + '|' : '') + nome;
+/* i tetti che valgono per la chiamata. In modalità prova le email non partono e i tetti non contano, a meno che la chiamata non ne chieda
+   di propri (ridotti): è il modo di provarli senza spedire nulla. Fuori dalla modalità prova valgono sempre quelli veri */
+const tetti = (c) => c.env.EMAIL_PROVA !== '1' ? TETTI : c.prova && c.prova.tetti ? Object.assign({}, TETTI, c.prova.tetti) : null;
+/* conta un invio verso il suo tetto giornaliero: vero se ci sta ancora */
+const entro = async (c, T, nome, di) => (await conta(c.env, oggi(c, nome + (di ? '|' + di : '')))).n <= T[nome];
+/* manda l'email con il codice di accesso, dentro i tetti giornalieri: per rete di provenienza, per gli indirizzi senza conto (così chi ha già
+   un conto entra anche se qualcuno abusa) e in totale. Risponde falso se l'email non è partita perché il tetto degli indirizzi senza conto
+   è raggiunto: chi chiama non lo deve distinguere da un invio riuscito, altrimenti saprebbe quali indirizzi hanno un conto */
 async function mandaEmail(c, email, codice, link) {
-  const giorno = ora().slice(0, 10);
-  /* tetti giornalieri: per indirizzo, per le email mai viste (così chi ha già un conto entra anche se qualcuno abusa) e in totale */
-  if ((await conta(c.env, 'ip:' + giorno + ':' + ipChiave(c.ip))).n > CFG.codiciIpGiorno) throw new Err('attesa', 'Troppe richieste da questa rete oggi: riprova domani', { attesa: 3600 });
-  if (!(await uno(c.env, 'SELECT 1 AS x FROM profili WHERE email = ?', email)) && (await conta(c.env, 'nuove:' + giorno)).n > CFG.emailNuoveGiorno) throw new Err('attesa', 'Troppe nuove iscrizioni oggi: riprova domani', { attesa: 3600 });
-  if ((await conta(c.env, 'email:' + giorno)).n > CFG.emailGiorno) throw new Err('attesa', 'Troppi accessi richiesti oggi: riprova domani', { attesa: 3600 });
-  await scordaContatori(c.env, giorno);
+  const T = tetti(c), prova = c.env.EMAIL_PROVA === '1';
+  if (T) {
+    if (!(await entro(c, T, 'rete', ipChiave(c.ip)))) throw new Err('attesa', 'Troppe richieste da questa rete oggi: riprova domani', { attesa: 3600 });
+    /* un conteggio in ogni caso, perché il lavoro sia lo stesso: quello degli indirizzi con un conto non ha un tetto */
+    const nuovo = !(await uno(c.env, 'SELECT 1 AS x FROM profili WHERE email = ?', email));
+    if (!(await entro(c, T, nuovo ? 'nuove' : 'note')) && nuovo) { if (!prova) await pausa(200 + Math.random() * 300); return false; }
+    if (!(await entro(c, T, 'email'))) throw new Err('attesa', 'Troppi accessi richiesti oggi: riprova domani', { attesa: 3600 });
+  }
   const base = c.origine && origini(c.env).includes(c.origine) ? c.origine : (APP[c.app] || APP.iris).url;
-  await spedisci(c.env, email, codice + ' è il tuo codice di accesso a nautargo', corpoEmail(codice, base + '/#/accesso/' + link, mittente(c.env)), 'accesso');
+  if (!prova) await spedisci(c.env, email, codice + ' è il tuo codice di accesso a nautargo', corpoEmail(codice, base + '/#/accesso/' + link, mittente(c.env)), 'accesso');
+  return true;
 }
-/* l'avviso del cambio di password: al massimo 3 al giorno per persona e dentro il tetto giornaliero di tutte le email.
-   Se non parte, la password vale lo stesso. In modalità prova l'email non parte e l'esito torna nella risposta */
+/* l'avviso del cambio di password: al massimo 3 al giorno per persona, dentro la quota giornaliera degli avvisi e il tetto di tutte le email
+   (gli avvisi non tolgono mai spazio ai codici di accesso). Se non parte, la password vale lo stesso. In modalità prova l'email non parte
+   e l'esito torna nella risposta */
 async function avvisaPassword(c, u) {
-  const prova = c.env.EMAIL_PROVA === '1', giorno = ora().slice(0, 10), oggetto = 'La password del tuo conto nautargo è stata modificata';
+  const prova = c.env.EMAIL_PROVA === '1', T = tetti(c), oggetto = 'La password del tuo conto nautargo è stata modificata';
   try {
     if (!prova && !c.env.BREVO_API_KEY) return null;
-    if ((await conta(c.env, 'avviso:' + giorno + ':' + u.id)).n > CFG.avvisiGiorno) return null;
-    if (!prova && (await conta(c.env, 'email:' + giorno)).n > CFG.emailGiorno) return null;
+    if ((await conta(c.env, oggi(c, 'avviso|' + u.id))).n > CFG.avvisiGiorno) return null;
+    if (T && !((await entro(c, T, 'avvisi')) && (await entro(c, T, 'email')))) return null;
     if (!prova) await spedisci(c.env, u.email, oggetto, corpoAvviso(mittente(c.env)), 'avviso');
     return { a: u.email, oggetto };
   } catch (e) { if (!(e instanceof Err)) console.error('avviso', e && e.name); return null; }
 }
 
-/* email d'invito: nessun testo libero. Porta solo il nome di chi invita, il titolo del documento, il ruolo, l'app e il link;
-   nome e titolo li scrivono le persone, quindi entrano accorciati, su una riga, senza indirizzi web e protetti per l'HTML */
-const perEmail = (t, max) => testo(String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/(https?:\/\/|www\.)\S*/gi, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' '), max);
+/* email d'invito: nessun testo libero. Porta solo il nome di chi invita, il titolo del documento, il ruolo, l'app e il link.
+   Nome e titolo li scrivono le persone: entrano accorciati, su una riga, protetti per l'HTML e senza nulla che un programma di posta possa
+   trasformare in un collegamento o che inganni l'occhio. Nell'ordine: le lettere a larghezza piena tornano normali; spariscono i caratteri
+   di controllo, quelli invisibili e quelli che cambiano la direzione del testo; spariscono gli indirizzi con uno schema (qualcosa://),
+   quelli che cominciano con www. e i numeri di rete seguiti da una barra o da una porta; dopo un punto stretto tra due parole si mette uno
+   spazio, così nessun "nome.dominio" (e nessun indirizzo email) resta attaccato. Accenti e punteggiatura non si toccano */
+const perEmail = (t, max) => Array.from(stringa(t).normalize('NFC').replace(/[\uFF01-\uFF5E]/g, (x) => String.fromCharCode(x.charCodeAt(0) - 0xFEE0))
+  .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/[\p{Cf}\p{Co}\p{Cn}\u115F\u1160\u3164\uFFA0\u2800]+/gu, '')
+  .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, ' ').replace(/(^|[^\p{L}\p{N}])www\.\S*/giu, '$1 ').replace(/(^|[^\p{L}\p{N}.])\d{1,3}(?:\.\d{1,3}){3}(?=[:/])\S*/gu, '$1 ')
+  .replace(/([\p{L}\p{N}])[.\u2024\u3002\uFF61](?=\p{L}{2})/gu, '$1. ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('').trim();
 const perHtml = (t) => String(t).replace(/[&<>"']/g, (x) => '&#' + x.charCodeAt(0) + ';');
 const COSA = { iris: 'una lavagna di iris', zeno: 'una board di zeno' };
 function corpoInvito(chi, titolo, ruolo, app, url, mitt) {
@@ -200,6 +260,8 @@ const maschera = (email) => email.slice(0, 1) + '***' + email.slice(email.indexO
 /* il codice con cui l'ospite legge dal link di un invito si ricava dal gettone del link: nel database restano solo le due impronte */
 const codiceLettura = async (token) => (await sha('lettura|' + token)).slice(0, 40);
 const coppia = (docId, email) => sha('invito|' + docId + '|' + email);
+/* identificativo pubblico di un link con ruolo o di lettura: lo indica senza rivelarne il codice */
+const idLink = async (codice) => (await sha('link|' + codice)).slice(0, 24);
 /* quanti secondi mancano prima di poter mandare un'altra email alla stessa coppia documento e indirizzo (0: si può) */
 async function attesaInvito(env, docId, email) {
   const r = await uno(env, 'SELECT il FROM inviti_spediti WHERE chiave = ?', await coppia(docId, email)), resta = r ? r.il + CFG.rinvioOre * 3600000 - Date.now() : 0;
@@ -207,21 +269,21 @@ async function attesaInvito(env, docId, email) {
 }
 const troppoPresto = (s) => new Err('attesa', 'A questo indirizzo è già stato mandato un invito per questo documento: si può inviare di nuovo tra ' + (s > 3600 ? Math.ceil(s / 3600) + ' ore' : Math.ceil(s / 60) + ' minuti'), { attesa: s });
 /* ogni invito conta verso il tetto giornaliero di chi invita, anche quando poi non parte: è il freno a chi li usa per mandare posta o per scoprire chi ha un conto */
-async function contaInvito(c, u) { if ((await conta(c.env, 'inviti:' + ora().slice(0, 10) + ':' + u.id)).n > CFG.invitiGiorno) throw new Err('limite', 'Hai raggiunto il numero di inviti di oggi: riprova domani'); }
-/* manda l'email d'invito. Risponde falso, senza errore, se non parte per configurazione o per il tetto giornaliero di tutti gli inviti:
-   l'invito resta valido e si potrà inviare di nuovo. In modalità prova l'email non parte e vale come inviata */
+async function contaInvito(c, u) { if ((await conta(c.env, oggi(c, 'invita|' + u.id))).n > CFG.invitiGiorno) throw new Err('limite', 'Hai raggiunto il numero di inviti di oggi: riprova domani'); }
+/* manda l'email d'invito. Risponde falso, senza errore, se non parte per configurazione, perché la quota giornaliera degli inviti è finita
+   o perché lo è il tetto di tutte le email: l'invito resta valido e si potrà inviare di nuovo. In modalità prova l'email non parte e vale come inviata */
 async function mandaInvito(c, u, d, email, ruolo, token) {
-  const prova = c.env.EMAIL_PROVA === '1', giorno = ora().slice(0, 10);
+  const prova = c.env.EMAIL_PROVA === '1', T = tetti(c);
   try {
     if (!prova && !c.env.BREVO_API_KEY) return false;
-    if (!prova && ((await conta(c.env, 'inviti:' + giorno)).n > CFG.invitiEmailGiorno || (await conta(c.env, 'email:' + giorno)).n > CFG.emailGiorno)) return false;
+    if (T && !((await entro(c, T, 'inviti')) && (await entro(c, T, 'email')))) return false;
     /* il link porta all'app del documento; l'origine di chi invita vale solo in locale */
     const base = c.origine && origini(c.env).includes(c.origine) && !appDi(c.origine) ? c.origine : (ha(APP, d.app) ? APP[d.app] : APP.iris).url, app = ha(APP, d.app) ? d.app : 'iris';
-    const chi = perEmail(u.nome, 40) || perEmail(u.email, 80), titolo = perEmail(d.titolo, 80) || 'Senza titolo';
+    /* chi non ha scritto un nome compare con la parte del suo indirizzo prima della chiocciola, come nella presenza: mai con l'indirizzo intero */
+    const chi = perEmail(u.nome, 40) || perEmail(u.email.split('@')[0], 40) || 'Una persona', titolo = perEmail(d.titolo, 80) || 'Senza titolo';
     const oggetto = chi + ' ti ha invitato su ' + app + ': ' + titolo, corpo = corpoInvito(chi, titolo, ruolo, app, base + '/#/invito/' + token, mittente(c.env));
     if (!prova) await spedisci(c.env, email, oggetto, corpo, 'invito');
-    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM inviti_spediti WHERE il < ?').bind(Date.now() - CFG.rinvioOre * 3600000),
-      c.env.DB.prepare('INSERT INTO inviti_spediti (chiave, il) VALUES (?1, ?2) ON CONFLICT(chiave) DO UPDATE SET il = ?2').bind(await coppia(d.id, email), Date.now())]);
+    await fai(c.env, 'INSERT INTO inviti_spediti (chiave, il) VALUES (?1, ?2) ON CONFLICT(chiave) DO UPDATE SET il = ?2', await coppia(d.id, email), Date.now());
     return prova ? { oggetto, testo: corpo.txt, html: corpo.html } : true;
   } catch (e) { if (!(e instanceof Err)) console.error('invito', e && e.name); return false; }
 }
@@ -247,17 +309,28 @@ async function chiaveGiusta(chiave, conservata) {
   return crypto.subtle.timingSafeEqual(calcolata, p ? daEsa(p[3]) : new Uint8Array(32)) && !!p;
 }
 const chiaveTentativi = (email) => sha('password|' + email);
-/* una prova di password per un indirizzo. Si conta prima del confronto, così le prove in parallelo non superano il limite;
-   al quinto errore la password resta bloccata 15 minuti. Vale allo stesso modo per gli indirizzi senza conto o senza password:
-   né l'errore né il blocco dicono chi è iscritto. Gli errori più vecchi di un giorno non contano */
+/* una prova di password per un indirizzo. Ogni prova prende posto prima del confronto, così quelle in parallelo non superano il limite:
+   al quinto errore la password resta bloccata 15 minuti. Una prova riuscita libera tutti i posti. Chi arriva quando i posti sono tutti presi
+   da prove ancora in corso non viene confrontato e non fa scattare il blocco: lascia il posto, aspetta un attimo e riprova, così più accessi
+   contemporanei con la password giusta riescono tutti, mentre contro chi indovina le prove confrontate restano cinque.
+   Vale allo stesso modo per gli indirizzi senza conto o senza password: né l'errore né il blocco dicono chi è iscritto.
+   Gli errori più vecchi di un giorno non contano */
 async function provaPassword(c, email, chiave, conservata) {
-  const k = await chiaveTentativi(email), adesso = Date.now();
-  const t = await uno(c.env, 'INSERT INTO tentativi (chiave, errori, blocco, visto) VALUES (?1, 1, 0, ?2) ON CONFLICT(chiave) DO UPDATE SET errori = CASE WHEN blocco > ?2 THEN errori WHEN visto < ?3 THEN 1 ELSE errori + 1 END, visto = ?2 RETURNING errori, blocco', k, adesso, adesso - 86400000);
-  const bloccata = (s) => new Err('attesa', 'Troppi tentativi: la password è bloccata per ' + Math.ceil(s / 60) + ' minuti. Puoi entrare con un codice via email', { attesa: s });
-  if (t.blocco > adesso) throw bloccata(Math.ceil((t.blocco - adesso) / 1000));
-  if (t.errori <= CFG.errori && await chiaveGiusta(chiave, conservata)) { await fai(c.env, 'DELETE FROM tentativi WHERE chiave = ?', k); return true; }
-  if (t.errori < CFG.errori) return false;
-  await fai(c.env, 'UPDATE tentativi SET blocco = ?, errori = 0 WHERE chiave = ?', adesso + CFG.bloccoMin * 60000, k); throw bloccata(CFG.bloccoMin * 60);
+  const k = await chiaveTentativi(email), bloccata = (s) => new Err('attesa', 'Troppi tentativi: la password è bloccata per ' + Math.ceil(s / 60) + ' minuti. Puoi entrare con un codice via email', { attesa: s });
+  for (let turno = 0; ; turno++) {
+    const adesso = Date.now();
+    const t = await uno(c.env, 'INSERT INTO tentativi (chiave, errori, blocco, visto) VALUES (?1, 1, 0, ?2) ON CONFLICT(chiave) DO UPDATE SET errori = CASE WHEN blocco > ?2 THEN errori WHEN visto < ?3 THEN 1 ELSE errori + 1 END, visto = ?2 RETURNING errori, blocco', k, adesso, adesso - 86400000);
+    if (t.blocco > adesso) throw bloccata(Math.ceil((t.blocco - adesso) / 1000));
+    if (t.errori <= CFG.errori) {
+      if (await chiaveGiusta(chiave, conservata)) { await fai(c.env, 'DELETE FROM tentativi WHERE chiave = ?', k); return true; }
+      if (t.errori < CFG.errori) return false;
+      /* il blocco lo scrive solo la prova confrontata e sbagliata che porta gli errori a cinque */
+      await fai(c.env, 'UPDATE tentativi SET blocco = ?, errori = 0 WHERE chiave = ?', adesso + CFG.bloccoMin * 60000, k); throw bloccata(CFG.bloccoMin * 60);
+    }
+    await fai(c.env, 'UPDATE tentativi SET errori = MAX(errori - 1, 0) WHERE chiave = ?1 AND blocco <= ?2', k, adesso);
+    if (turno >= CFG.turni) throw new Err('attesa', 'Troppi accessi nello stesso momento: riprova tra qualche secondo', { attesa: 5 });
+    await pausa(60 + Math.random() * 80);
+  }
 }
 
 /* etichetta del dispositivo per l'elenco delle sessioni, ricavata dal browser che apre la sessione: solo parole fisse, mai il testo ricevuto */
@@ -271,12 +344,12 @@ const appDi = (origine) => Object.keys(APP).find((k) => APP[k].url === origine) 
 /* "Resta collegato": acceso (o assente, come nelle app precedenti) la sessione è persistente; spento è breve.
    Solo in modalità prova si può chiedere una sessione breve di pochi istanti, per provarne la scadenza */
 function durata(c, resta) {
-  if (c.env.EMAIL_PROVA === '1' && resta && typeof resta === 'object' && resta.provaMs > 0) return { persistente: false, scade: Date.now() + Math.min(+resta.provaMs, CFG.breveOre * 3600000) };
+  if (c.env.EMAIL_PROVA === '1' && resta && typeof resta === 'object' && numero(resta.provaMs) > 0) return { persistente: false, scade: Date.now() + Math.min(numero(resta.provaMs), CFG.breveOre * 3600000) };
   return { persistente: resta === undefined || resta === null || !!resta };
 }
 
 /* chiude le sessioni che rispettano una condizione sulla tabella delle sessioni: con loro cadono i lasciapassare che hanno chiesto
-   e, subito, le connessioni in tempo reale che hanno aperto. Restituisce quante ne ha chiuse */
+   e, subito, le connessioni in tempo reale che hanno aperto, su tutti i documenti (il giro tra i documenti). Restituisce quante ne ha chiuse */
 async function chiudi(env, cond, ...p) {
   const [aperte] = await env.DB.batch([
     env.DB.prepare('SELECT s.token, k.documento FROM sessioni s LEFT JOIN collegamenti k ON k.sessione = s.token WHERE ' + cond).bind(...p),
@@ -286,7 +359,8 @@ async function chiudi(env, cond, ...p) {
   ]);
   const chiuse = new Set(), perDoc = new Map();
   aperte.results.forEach((r) => { chiuse.add(r.token); if (r.documento) perDoc.set(r.documento, (perDoc.get(r.documento) || []).concat(r.token)); });
-  await Promise.allSettled(Array.from(perDoc).slice(0, 40).map(([doc, lista]) => stanza(env, doc).sessioniChiuse(lista)));
+  /* un documento che non si raggiunge ora chiude comunque la connessione al suo prossimo ricontrollo, entro pochi minuti */
+  await giro(env, Array.from(perDoc, ([doc, ses]) => [doc, { ses }]));
   return chiuse.size;
 }
 /* apre una sessione per una persona. opz: persistente, scade (solo per la breve: quella che nasce da un lasciapassare eredita la scadenza),
@@ -294,18 +368,17 @@ async function chiudi(env, cond, ...p) {
 async function apri(c, p, opz) {
   const token = casuale(48), adesso = Date.now(), scade = opz.persistente ? adesso + CFG.sessioneGiorni * 86400000 : opz.scade || adesso + CFG.breveOre * 3600000;
   const r = await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM sessioni WHERE scade < ?').bind(adesso), c.env.DB.prepare('DELETE FROM lasciapassare WHERE scade < ?').bind(adesso),
-    c.env.DB.prepare('DELETE FROM collegamenti WHERE sessione NOT IN (SELECT token FROM sessioni)'), c.env.DB.prepare('DELETE FROM tentativi WHERE visto < ?1 AND blocco < ?2').bind(adesso - 86400000, adesso),
     c.env.DB.prepare('INSERT INTO sessioni (token, utente, creato, visto, scade, id, app, etichetta, persistente, verifica) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(await sha(token), p.id, adesso, adesso, scade, uid(), c.app || appDi(c.origine) || '', etichetta(c.ua), opz.persistente ? 1 : 0, opz.verifica || 0),
-    c.env.DB.prepare('SELECT COUNT(*) AS n FROM sessioni WHERE utente = ?').bind(p.id)
+    c.env.DB.prepare('SELECT COUNT(*) AS n FROM sessioni WHERE utente = ?1 AND scade > ?2').bind(p.id, adesso)
   ]);
-  /* oltre il numero massimo per persona si chiudono le sessioni usate meno di recente */
-  if (r[5].results[0].n > CFG.sessioniMax) await chiudi(c.env, 'utente = ?1 AND token IN (SELECT token FROM sessioni WHERE utente = ?1 ORDER BY visto DESC, creato DESC LIMIT -1 OFFSET ' + CFG.sessioniMax + ')', p.id);
+  /* oltre il numero massimo per persona si chiudono le sessioni usate meno di recente (quelle scadute le toglie la pulizia) */
+  if (r[1].results[0].n > CFG.sessioniMax) await chiudi(c.env, 'utente = ?1 AND token IN (SELECT token FROM sessioni WHERE utente = ?1 AND scade > ?2 ORDER BY visto DESC, creato DESC LIMIT -1 OFFSET ' + CFG.sessioniMax + ')', p.id, adesso);
   return { token, profilo: profilo(p, c.env), haPassword: !!p.password };
 }
-/* gli inviti per email in attesa si attivano all'accesso con quella email: non abbassano un ruolo già più alto, e l'ingresso resta a registro */
+/* gli inviti per email in attesa si attivano all'accesso con quella email: non abbassano un ruolo già più alto, e l'ingresso resta a registro
+   (con il segno del master, se chi entra è un master: ogni suo ingresso in un documento lo porta) */
 const attivaInviti = (c, p) => { const dove = 'FROM inviti i JOIN documenti d ON d.id = i.documento WHERE i.tipo = \'email\' AND i.usato IS NULL AND i.email = ?2 AND d.proprietario <> ?1 AND i.ruolo IN (\'lettore\', \'editor\', \'admin\')'; return c.env.DB.batch([
-  c.env.DB.prepare('INSERT INTO registro (documento, il, chi, nome, master, azione, dettaglio) SELECT i.documento, ?3, ?1, ?4, 0, \'entra\', \'Invito accettato, come \' || (CASE i.ruolo WHEN \'admin\' THEN \'Admin\' WHEN \'editor\' THEN \'Editor\' ELSE \'Lettore\' END) ' + dove).bind(p.id, p.email, ora(), p.nome || p.email),
+  c.env.DB.prepare('INSERT INTO registro (documento, il, chi, nome, master, azione, dettaglio) SELECT i.documento, ?3, ?1, ?4, ?5, \'entra\', \'Invito accettato, come \' || (CASE i.ruolo WHEN \'admin\' THEN \'Admin\' WHEN \'editor\' THEN \'Editor\' ELSE \'Lettore\' END) ' + dove).bind(p.id, p.email, ora(), p.nome || p.email, master(c.env, p.email) ? 1 : 0),
   c.env.DB.prepare('INSERT INTO membri (documento, utente, ruolo, dal) SELECT i.documento, ?1, i.ruolo, ?3 ' + dove + ' ON CONFLICT(documento, utente) DO UPDATE SET ruolo = excluded.ruolo WHERE ' + grado('excluded.ruolo') + ' > ' + grado('membri.ruolo')).bind(p.id, p.email, ora()),
   c.env.DB.prepare('UPDATE inviti SET usato = ? WHERE tipo = \'email\' AND usato IS NULL AND email = ?').bind(ora(), p.email)
 ]); };
@@ -320,36 +393,43 @@ async function entra(c, email, resta) {
   return { x: await apri(c, p, Object.assign(durata(c, resta), { verifica: Date.now() })), nuovo };
 }
 
+/* codici di accesso. Nella tabella non c'è l'indirizzo: ogni riga è indicata dalla sua impronta, e di codice, link e richiesta restano le impronte.
+   Il link dell'email porta un segreto e, scritto in cifre esadecimali, l'indirizzo a cui è stato mandato: così chi lo apre viene riconosciuto
+   senza che il database conservi indirizzi (nemmeno quelli di chi non completa mai l'accesso).
+   In modalità prova una chiamata con uno spazio suo conta lì anche i codici di un indirizzo (attesa e tetto all'ora) */
+const chiaveCodice = (c, email) => sha('codice|' + (c.prova ? '~' + c.prova.spazio + '|' : '') + email);
 /* manda il codice di accesso a un indirizzo: attesa tra un invio e l'altro, tetto all'ora, tetti giornalieri. La risposta non dice se il conto esiste */
 async function mandaCodice(c, email) {
   await freno(c.env.FRENO_CODICI, c.ip);
-  const adesso = Date.now(), es = await uno(c.env, 'SELECT inviato, n, finestra FROM codici WHERE email = ?', email);
+  const k = await chiaveCodice(c, email), adesso = Date.now(), es = await uno(c.env, 'SELECT inviato, n, finestra FROM codici WHERE email = ?', k);
   if (es && adesso - es.inviato < CFG.attesaSec * 1000) { const s = Math.ceil((CFG.attesaSec * 1000 - (adesso - es.inviato)) / 1000); throw new Err('attesa', 'Puoi chiedere un nuovo codice tra ' + s + ' secondi', { attesa: s }); }
   const nuova = !es || adesso - es.finestra > 3600000, n = nuova ? 1 : es.n + 1;
   if (n > CFG.codiciOra) { const s = Math.ceil((es.finestra + 3600000 - adesso) / 1000); throw new Err('attesa', 'Troppi codici richiesti per questa email: riprova tra ' + Math.ceil(s / 60) + ' minuti', { attesa: s }); }
   const prova = c.env.EMAIL_PROVA === '1';
   if (!prova && !c.env.BREVO_API_KEY) throw new Err('config', 'L\'invio delle email non è ancora configurato');
   /* la richiesta lega il codice al browser che lo ha chiesto: senza, i tentativi di un estraneo non consumano il codice */
-  const codice = casuale(1, '123456789') + casuale(CFG.cifre - 1, '0123456789'), link = casuale(40), richiesta = casuale(24);
+  const codice = casuale(1, '123456789') + casuale(CFG.cifre - 1, '0123456789'), segreto = casuale(40), link = segreto + esa(new TextEncoder().encode(email)), richiesta = casuale(24);
   await fai(c.env, 'INSERT INTO codici (email, codice, link, scade, inviato, tentativi, n, finestra, richiesta) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8) ON CONFLICT(email) DO UPDATE SET codice = ?2, link = ?3, scade = ?4, inviato = ?5, tentativi = 0, n = ?6, finestra = ?7, richiesta = ?8',
-    email, await sha(email + '|' + codice), await sha(link), adesso + CFG.durataMin * 60000, adesso, n, nuova ? adesso : es.finestra, await sha(richiesta));
-  if (!prova) { try { await mandaEmail(c, email, codice, link); } catch (e) { await fai(c.env, 'UPDATE codici SET codice = NULL, link = NULL, inviato = 0 WHERE email = ?', email); throw e; } }
-  return Object.assign({ inviato: true, richiesta, mittente: mittente(c.env), durataMin: CFG.durataMin, attesaSec: CFG.attesaSec }, prova ? { codiceProva: codice, linkProva: link } : {});
+    k, await sha(email + '|' + codice), await sha('link|' + segreto), adesso + CFG.durataMin * 60000, adesso, n, nuova ? adesso : es.finestra, await sha(richiesta));
+  let partita; try { partita = await mandaEmail(c, email, codice, link); } catch (e) { await fai(c.env, 'UPDATE codici SET codice = NULL, link = NULL, inviato = 0 WHERE email = ?', k); throw e; }
+  /* in modalità prova il codice torna nella risposta solo se l'email sarebbe partita: è così che le prove vedono i tetti */
+  return Object.assign({ inviato: true, richiesta, mittente: mittente(c.env), durataMin: CFG.durataMin, attesaSec: CFG.attesaSec }, prova && partita ? { codiceProva: codice, linkProva: link } : {});
 }
 /* verifica il codice per un indirizzo: se è giusto lo consuma, altrimenti lancia l'errore */
 async function verificaCodice(c, email, codice, richiesta) {
+  const k = await chiaveCodice(c, email);
   /* il tentativo si conta prima del confronto, così le prove in parallelo non superano il limite; conta solo per chi ha chiesto il codice */
-  const r = await uno(c.env, 'UPDATE codici SET tentativi = tentativi + 1 WHERE email = ? AND codice IS NOT NULL AND richiesta = ? RETURNING codice, scade, tentativi', email, await sha(testo(richiesta, 60)));
+  const r = await uno(c.env, 'UPDATE codici SET tentativi = tentativi + 1 WHERE email = ? AND codice IS NOT NULL AND richiesta = ? RETURNING codice, scade, tentativi', k, await sha(testo(richiesta, 60)));
   /* esauriti i tentativi cade solo il codice: il link dell'email resta valido fino alla scadenza */
-  const consuma = () => fai(c.env, 'UPDATE codici SET codice = NULL WHERE email = ?', email);
+  const consuma = () => fai(c.env, 'UPDATE codici SET codice = NULL WHERE email = ?', k);
   if (!r) throw new Err('codice', 'Nessun codice attivo per questa email su questo dispositivo: chiedine uno nuovo');
   if (r.scade < Date.now()) { await consuma(); throw new Err('codice', 'Codice scaduto: chiedine uno nuovo'); }
   if (r.tentativi > CFG.tentativi || r.codice !== await sha(email + '|' + testo(codice, 12))) {
     if (r.tentativi >= CFG.tentativi) { await consuma(); throw new Err('codice', 'Troppi tentativi: chiedi un nuovo codice'); }
     const resto = CFG.tentativi - r.tentativi; throw new Err('codice', 'Codice errato: ' + (resto === 1 ? 'resta 1 tentativo' : 'restano ' + resto + ' tentativi'));
   }
-  /* a codice usato l'attesa si azzera: chi entra da un secondo dispositivo non deve aspettare */
-  await fai(c.env, 'UPDATE codici SET codice = NULL, link = NULL, inviato = 0 WHERE email = ?', email);
+  /* a codice usato l'attesa si azzera: chi entra da un secondo dispositivo non deve aspettare. La riga resta fino alla pulizia, perché porta il conto dei codici dell'ora */
+  await fai(c.env, 'UPDATE codici SET codice = NULL, link = NULL, inviato = 0 WHERE email = ?', k);
 }
 /* l'invito dietro il gettone di un link d'invito (di cui il database conosce solo l'impronta), con il suo documento e chi lo ha mandato */
 async function invitoDi(c, token) {
@@ -364,16 +444,16 @@ async function devoMaster(c) { const u = await devoEssere(c); if (!u.master) thr
 async function ospite(c) {
   if (c.o) return c.o;
   const codice = testo(c.lettura, 80), no = () => new Err('link', 'Il link di lettura non è più valido'); if (codice.length < 20) throw no();
-  await freno(c.env.FRENO, 'o:' + ipChiave(c.ip || 'locale'));
-  const r = await uno(c.env, 'SELECT d.*, i.codice AS i_codice, i.scadenza AS i_scadenza FROM inviti i JOIN documenti d ON d.id = i.documento WHERE ((i.tipo = \'lettura\' AND i.codice = ?1) OR (i.tipo = \'email\' AND i.lettura = ?2)) AND d.lettura = 1 AND d.eliminato IS NULL', codice, await sha(codice));
+  const r = await uno(c.env, 'SELECT d.*, i.codice AS i_codice, i.scadenza AS i_scadenza, i.tipo AS i_tipo, i.lettura AS i_lettura FROM inviti i JOIN documenti d ON d.id = i.documento WHERE ((i.tipo = \'lettura\' AND i.codice = ?1) OR (i.tipo = \'email\' AND i.lettura = ?2)) AND d.lettura = 1 AND d.eliminato IS NULL', codice, await sha(codice));
   const scade = r && r.i_scadenza ? Date.parse(r.i_scadenza) : 0;
   if (!r || (scade && scade < Date.now())) throw no();
-  return (c.o = { doc: r.id, link: r.i_codice, scade, d: documento(r, 'ospite') });
+  /* impronta: quella del codice di lettura, quando deriva dal link di un invito (cambia a ogni nuovo invio, mentre l'invito resta lo stesso) */
+  return (c.o = { doc: r.id, link: r.i_codice, impronta: r.i_tipo === 'email' ? r.i_lettura : null, scade, d: documento(r, 'ospite') });
 }
 /* lettura del documento: chi ha una sessione passa dal suo ruolo; chi ha un codice di lettura è ospite, e solo del documento del suo link */
 async function legge(c, docId) {
   if (c.token || !c.lettura) return serve(c, docId, 'lettore');
-  const o = await ospite(c); if (o.doc !== String(docId)) throw new Err('accesso', 'Accesso richiesto');
+  const o = await ospite(c); if (o.doc !== docId) throw new Err('accesso', 'Accesso richiesto');
   return { u: null, r: 'ospite', d: o.d, ospite: true };
 }
 /* quando una persona scende di ruolo o lascia il documento, cade ciò che aveva messo in giro con poteri che non ha più.
@@ -393,7 +473,7 @@ const API = {
   'accesso.entra': async (c, email, chiave, resta) => {
     email = testo(email, 254).toLowerCase(); await freno(c.env.FRENO_ENTRA, ipChiave(c.ip));
     const no = () => new Err('credenziali', 'Email o password non corretti');
-    if (!EMAIL_OK.test(email) || typeof chiave !== 'string' || !CHIAVE_OK.test(chiave)) throw no();
+    if (!EMAIL_OK.test(email) || !CHIAVE_OK.test(chiave)) throw no();
     /* prima del confronto si legge solo l'impronta: il resto del profilo (che può pesare) dopo, così i tempi non cambiano tra conto vero e inesistente */
     const x = await uno(c.env, 'SELECT id, password FROM profili WHERE email = ?', email);
     if (!(await provaPassword(c, email, chiave, x && x.password))) throw no();
@@ -407,10 +487,10 @@ const API = {
      dell'email negli ultimi 10 minuti (password dimenticata). Chiude le altre sessioni e avvisa per email */
   'accesso.impostaPassword': async (c, chiave, attuale) => {
     const u = await devoEssere(c); await freno(c.env.FRENO_ENTRA, 'u:' + u.id);
-    if (typeof chiave !== 'string' || !CHIAVE_OK.test(chiave)) throw new Err('password', 'Password non valida');
+    if (!CHIAVE_OK.test(chiave)) throw new Err('password', 'Password non valida');
     const p = await uno(c.env, 'SELECT password FROM profili WHERE id = ?', u.id);
     if (p.password && !(c.s.verifica > 0 && Date.now() - c.s.verifica <= CFG.recenteMin * 60000)) {
-      if (typeof attuale !== 'string' || !CHIAVE_OK.test(attuale)) throw new Err('credenziali', 'Scrivi la password attuale');
+      if (!CHIAVE_OK.test(attuale)) throw new Err('credenziali', 'Scrivi la password attuale');
       if (!(await provaPassword(c, u.email, attuale, p.password))) throw new Err('credenziali', 'La password attuale non è corretta');
     }
     await c.env.DB.batch([c.env.DB.prepare('UPDATE profili SET password = ? WHERE id = ?').bind(await nuovaImpronta(chiave), u.id), c.env.DB.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(await chiaveTentativi(u.email))]);
@@ -430,29 +510,34 @@ const API = {
   },
   'accesso.verificaLink': async (c, token, resta) => {
     await freno(c.env.FRENO_ACCESSO, c.ip);
-    const r = await uno(c.env, 'UPDATE codici SET codice = NULL, link = NULL, inviato = 0 WHERE link = ? AND scade >= ? RETURNING email', await sha(testo(token, 80)), Date.now());
-    if (!r) throw new Err('link', 'Il link non è più valido: chiedi un nuovo codice');
-    return (await entra(c, r.email, resta)).x;
+    /* il link porta il suo segreto e l'indirizzo a cui è stato mandato; la riga si trova con le due impronte insieme, e si consuma in un colpo solo */
+    const no = () => new Err('link', 'Il link non è più valido: chiedi un nuovo codice'), m = /^([A-Za-z0-9]{40})((?:[0-9a-f]{2}){3,254})$/.exec(testo(token, 600)); if (!m) throw no();
+    let email = ''; try { email = new TextDecoder('utf-8', { fatal: true }).decode(daEsa(m[2])); } catch (e) { /* non è un indirizzo */ }
+    if (!EMAIL_OK.test(email) || !(await uno(c.env, 'UPDATE codici SET codice = NULL, link = NULL, inviato = 0 WHERE email = ? AND link = ? AND scade >= ? RETURNING scade', await chiaveCodice(c, email), await sha('link|' + m[1]), Date.now()))) throw no();
+    return (await entra(c, email, resta)).x;
   },
   'accesso.utente': (c) => io(c),
-  'accesso.esci': async (c) => { if (c.token) await chiudi(c.env, 'token = ?1', await sha(c.token)); },
+  /* un gettone che non vale non chiude nulla (e non costa scritture) */
+  'accesso.esci': async (c) => { if (await io(c)) await chiudi(c.env, 'token = ?1', c.s.h); },
   /* chiude tutte le sessioni della persona, su ogni dispositivo (anche questa) */
   'accesso.esciOvunque': async (c) => { const u = await devoEssere(c); await chiudi(c.env, 'utente = ?1', u.id); },
   /* dispositivi collegati: le sessioni aperte della persona, dalla più recente per ultimo uso. Mai il gettone né la sua impronta */
   'accesso.sessioni': async (c) => {
     const u = await devoEssere(c), adesso = Date.now(), data = (ms) => new Date(ms).toISOString();
-    return (await tutti(c.env, 'SELECT id, app, etichetta, creato, visto, persistente FROM sessioni WHERE utente = ? AND scade > ? ORDER BY visto DESC, creato DESC, id', u.id, adesso))
-      .map((x) => ({ id: x.id, app: x.app, etichetta: x.etichetta || 'Dispositivo sconosciuto', creata: data(x.creato), ultimoUso: data(x.id === c.s.id ? adesso : x.visto), questa: x.id === c.s.id, persistente: !!x.persistente }))
+    /* le sessioni aperte con il Worker della 0.6 e mai più usate ricevono qui il loro identificativo pubblico */
+    const [, l] = await c.env.DB.batch([c.env.DB.prepare('UPDATE sessioni SET id = lower(hex(randomblob(16))) WHERE utente = ? AND id = \'\'').bind(u.id),
+      c.env.DB.prepare('SELECT id, app, etichetta, creato, visto, persistente FROM sessioni WHERE utente = ? AND scade > ? ORDER BY visto DESC, creato DESC, id').bind(u.id, adesso)]);
+    return l.results.map((x) => ({ id: x.id, app: x.app, etichetta: x.etichetta || 'Dispositivo sconosciuto', creata: data(x.creato), ultimoUso: data(x.id === c.s.id ? adesso : x.visto), questa: x.id === c.s.id, persistente: !!x.persistente }))
       .sort((a, b) => a.ultimoUso < b.ultimoUso ? 1 : a.ultimoUso > b.ultimoUso ? -1 : 0);
   },
-  'accesso.chiudiSessione': async (c, id) => { const u = await devoEssere(c); await chiudi(c.env, 'utente = ?1 AND id = ?2', u.id, testo(id, 64)); return { ok: true }; },
+  'accesso.chiudiSessione': async (c, id) => { const u = await devoEssere(c); if (id) await chiudi(c.env, 'utente = ?1 AND id = ?2', u.id, testo(id, 64)); return { ok: true }; },
   'accesso.esciAltri': async (c) => { const u = await devoEssere(c); return { chiuse: await chiudi(c.env, 'utente = ?1 AND token <> ?2', u.id, c.s.h) }; },
   /* lasciapassare per l'altra app: un gettone monouso che vale 30 secondi, di cui si conserva solo l'impronta */
   'accesso.lasciapassare': async (c, app) => {
-    const u = await devoEssere(c); if (typeof app !== 'string' || !ha(APP, app)) throw new Err('app', 'App sconosciuta');
+    const u = await devoEssere(c); if (!ha(APP, app)) throw new Err('app', 'App sconosciuta');
     await freno(c.env.FRENO_PASSA, 'u:' + u.id);
-    const gettone = casuale(48), adesso = Date.now();
-    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM lasciapassare WHERE scade < ?').bind(adesso), c.env.DB.prepare('INSERT INTO lasciapassare (gettone, sessione, utente, app, scade) VALUES (?, ?, ?, ?, ?)').bind(await sha(gettone), c.s.id, u.id, app, adesso + CFG.passaSec * 1000)]);
+    const gettone = casuale(48);
+    await fai(c.env, 'INSERT INTO lasciapassare (gettone, sessione, utente, app, scade) VALUES (?, ?, ?, ?, ?)', await sha(gettone), c.s.id, u.id, app, Date.now() + CFG.passaSec * 1000);
     return { gettone };
   },
   /* l'app di arrivo apre una sessione nuova per la stessa persona, con la durata di quella di partenza (la breve ne eredita la scadenza) */
@@ -469,39 +554,43 @@ const API = {
   },
 
   'profilo.salva': async (c, dati) => {
-    const u = await devoEssere(c); dati = dati && typeof dati === 'object' ? dati : {};
-    const nome = dati.nome != null ? testo(dati.nome, 80) : u.nome;
+    const u = await devoEssere(c), nome = dati.nome != null ? testo(dati.nome, 80) : u.nome;
     let avatar = u.avatar;
     if (dati.avatar !== undefined) { avatar = dati.avatar || null; if (avatar && (typeof avatar !== 'string' || avatar.length > 200000 || !/^data:image\//.test(avatar))) throw new Err('avatar', 'Immagine del profilo non valida o troppo grande'); }
-    const pref = Object.assign({}, u.preferenze, dati.preferenze && typeof dati.preferenze === 'object' ? dati.preferenze : {});
+    const pref = Object.assign({}, u.preferenze, dati.preferenze && typeof dati.preferenze === 'object' && !Array.isArray(dati.preferenze) ? dati.preferenze : {});
     if (JSON.stringify(pref).length > 4000) throw new Err('preferenze', 'Preferenze troppo grandi');
     await fai(c.env, 'UPDATE profili SET nome = ?, avatar = ?, preferenze = ? WHERE id = ?', nome, avatar, JSON.stringify(pref), u.id);
     return Object.assign({}, u, { nome, avatar, preferenze: pref });
   },
   /* elimina il conto: le partecipazioni, la rubrica, le sessioni e i documenti di cui è titolare, con tutto il contenuto.
-     Un documento che ha altri Admin non si cancella: passa all'Admin più anziano nel documento. Non si annulla */
+     Un documento che ha altri Admin non si cancella: passa all'Admin più anziano nel documento. Non si annulla.
+     Il lavoro non dipende dal numero dei documenti: le righe si scrivono tutte insieme, e gli oggetti dei documenti si raggiungono con il giro */
   'profilo.elimina': async (c, conferma) => {
-    const u = await devoEssere(c); if (testo(conferma, 254).toLowerCase() !== u.email) throw new Err('conferma', 'Per eliminare il conto scrivi la tua email');
-    const docs = await tutti(c.env, 'SELECT d.id, (SELECT m.utente FROM membri m WHERE m.documento = d.id AND m.ruolo = \'admin\' ORDER BY m.dal, m.rowid LIMIT 1) AS erede FROM documenti d WHERE d.proprietario = ?', u.id);
-    for (const d of docs) {
-      if (!d.erede) { await distruggi(c.env, d.id); continue; }
-      const e = await uno(c.env, 'SELECT nome, email FROM profili WHERE id = ?', d.erede);
-      await c.env.DB.batch([c.env.DB.prepare('UPDATE documenti SET proprietario = ?2 WHERE id = ?1 AND proprietario = ?3').bind(d.id, d.erede, u.id), c.env.DB.prepare('DELETE FROM membri WHERE documento = ?1 AND utente = (SELECT proprietario FROM documenti WHERE id = ?1)').bind(d.id)]);
-      await annota(c.env, d.id, u, 0, 'titolare', 'Conto del titolare eliminato: il documento passa a ' + chiama(e));
-    }
-    /* dai documenti esce: cadono i link dei suoi inviti, i link creati da lui e gli inviti in attesa mandati da lui */
-    const altri = (await tutti(c.env, 'SELECT documento FROM membri WHERE utente = ?', u.id)).map((m) => m.documento).concat(docs.filter((d) => d.erede).map((d) => d.id));
-    const caduti = await tutti(c.env, 'DELETE FROM inviti WHERE (tipo = \'email\' AND email = ?1) OR (da = ?2 AND usato IS NULL) RETURNING codice, documento', u.email, u.id);
-    await chiudi(c.env, 'utente = ?1', u.id);
-    await c.env.DB.batch([
-      c.env.DB.prepare('DELETE FROM membri WHERE utente = ?').bind(u.id), c.env.DB.prepare('DELETE FROM contatti WHERE proprietario = ?').bind(u.id),
-      c.env.DB.prepare('DELETE FROM viste WHERE utente = ?').bind(u.id), c.env.DB.prepare('DELETE FROM lasciapassare WHERE utente = ?').bind(u.id),
-      c.env.DB.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(await chiaveTentativi(u.email)),
-      c.env.DB.prepare('DELETE FROM codici WHERE email = ?').bind(u.email), c.env.DB.prepare('DELETE FROM profili WHERE id = ?').bind(u.id)
+    const u = await devoEssere(c), DB = c.env.DB; if (testo(conferma, 254).toLowerCase() !== u.email) throw new Err('conferma', 'Per eliminare il conto scrivi la tua email');
+    const erede = '(SELECT m.utente FROM membri m WHERE m.documento = d.id AND m.ruolo = \'admin\' ORDER BY m.dal, m.rowid LIMIT 1)', MIEI_SOLI = '(SELECT id FROM documenti WHERE proprietario = ?1)';
+    const docs = await tutti(c.env, 'SELECT d.id, ' + erede + ' AS erede FROM documenti d WHERE d.proprietario = ?', u.id), passano = docs.filter((d) => d.erede).map((d) => d.id);
+    /* prima il contenuto dei documenti che spariscono con il conto: se un oggetto non risponde ci si ferma qui, senza avere cancellato nulla a metà */
+    if ((await giro(c.env, docs.filter((d) => !d.erede).map((d) => [d.id, { via: 1 }]))).length) throw new Err('riprova', 'Non riesco a eliminare tutti i documenti in questo momento: riprova tra poco');
+    const r = await DB.batch([
+      /* i documenti con un altro Admin passano a lui: il passaggio resta a registro, e il nuovo titolare esce dall'elenco dei membri */
+      DB.prepare('INSERT INTO registro (documento, il, chi, nome, master, azione, dettaglio) SELECT d.id, ?2, ?1, ?3, 0, \'titolare\', \'Conto del titolare eliminato: il documento passa a \' || COALESCE(NULLIF(p.nome, \'\'), p.email, \'Utente\') FROM documenti d JOIN profili p ON p.id = ' + erede + ' WHERE d.proprietario = ?1').bind(u.id, ora(), chiama(u) === 'Utente' ? '' : chiama(u)),
+      DB.prepare('UPDATE documenti AS d SET proprietario = ' + erede + ' WHERE d.proprietario = ?1 AND ' + erede + ' IS NOT NULL').bind(u.id),
+      DB.prepare('DELETE FROM membri WHERE documento IN (SELECT value FROM json_each(?1)) AND utente = (SELECT proprietario FROM documenti WHERE id = membri.documento)').bind(JSON.stringify(passano)),
+      /* quelli rimasti suoi si cancellano con tutte le loro righe */
+      ...['file', 'membri', 'inviti', 'collegamenti', 'registro'].map((t) => DB.prepare('DELETE FROM ' + t + ' WHERE documento IN ' + MIEI_SOLI).bind(u.id)),
+      DB.prepare('DELETE FROM viste WHERE board IN ' + MIEI_SOLI).bind(u.id), DB.prepare('DELETE FROM documenti WHERE proprietario = ?1').bind(u.id),
+      /* dai documenti degli altri esce: cadono i link dei suoi inviti, i link creati da lui e gli inviti in attesa mandati da lui */
+      DB.prepare('SELECT documento FROM membri WHERE utente = ?').bind(u.id),
+      DB.prepare('DELETE FROM inviti WHERE (tipo = \'email\' AND email = ?1) OR (da = ?2 AND usato IS NULL) RETURNING codice, documento').bind(u.email, u.id),
+      DB.prepare('DELETE FROM membri WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM contatti WHERE proprietario = ?').bind(u.id),
+      DB.prepare('DELETE FROM viste WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(await chiaveTentativi(u.email)),
+      DB.prepare('DELETE FROM codici WHERE email = ?').bind(await chiaveCodice(c, u.email)), DB.prepare('DELETE FROM profili WHERE id = ?').bind(u.id)
     ]);
+    await chiudi(c.env, 'utente = ?1', u.id);
     /* chi è collegato ai documenti toccati lo viene a sapere; gli ospiti che leggevano dai link caduti vengono scollegati */
-    const perDoc = new Map(); caduti.forEach((x) => perDoc.set(x.documento, (perDoc.get(x.documento) || []).concat(x.codice)));
-    await Promise.allSettled(Array.from(new Set(altri.concat(Array.from(perDoc.keys())))).slice(0, 40).map(async (id) => { if (perDoc.has(id)) await stanza(c.env, id).ospitiFuori(perDoc.get(id)); await stanza(c.env, id).ruoliCambiati(id, c.tab); }));
+    const perDoc = new Map(r[10].results.map((m) => [m.documento, { ruoli: 1, tab: c.tab }]).concat(passano.map((id) => [id, { ruoli: 1, tab: c.tab }])));
+    r[11].results.forEach((x) => { const k = perDoc.get(x.documento) || { ruoli: 1, tab: c.tab }; k.fuori = (k.fuori || []).concat(x.codice); perDoc.set(x.documento, k); });
+    await giro(c.env, Array.from(perDoc));
   },
   /* si vedono per intero solo le persone con cui si condivide un documento e i contatti in rubrica;
      di un identificativo noto ma estraneo tornano solo nome e immagine, mai l'email */
@@ -531,30 +620,30 @@ const API = {
     return tutti(c.env, 'SELECT k.id, k.proprietario, k.email, k.nome, k.creato, p.id AS utente, COALESCE(p.nome, \'\') AS nomeProfilo FROM contatti k LEFT JOIN profili p ON p.email = k.email AND (p.id IN (SELECT proprietario FROM documenti WHERE id IN ' + MIEI + ') OR p.id IN (SELECT utente FROM membri WHERE documento IN ' + MIEI + ')) WHERE k.proprietario = ?1 ORDER BY lower(k.nome), k.email', u.id);
   },
   'rubrica.aggiungi': async (c, dati) => {
-    const u = await devoEssere(c), email = testo((dati || {}).email, 254).toLowerCase();
+    const u = await devoEssere(c), email = testo(dati.email, 254).toLowerCase();
     if (!EMAIL_OK.test(email)) throw new Err('email', 'Indirizzo email non valido');
     if (email === u.email) throw new Err('email', 'È il tuo indirizzo');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM contatti WHERE proprietario = ?', u.id)).n >= CFG.contattiMax) throw new Err('limite', 'La rubrica è piena');
-    const k = { id: uid(), proprietario: u.id, email, nome: testo((dati || {}).nome, 80) || email.split('@')[0], creato: ora() };
+    const k = { id: uid(), proprietario: u.id, email, nome: testo(dati.nome, 80) || email.split('@')[0], creato: ora() };
     const r = await fai(c.env, 'INSERT INTO contatti (id, proprietario, email, nome, creato) VALUES (?, ?, ?, ?, ?) ON CONFLICT(proprietario, email) DO NOTHING', k.id, k.proprietario, k.email, k.nome, k.creato);
     if (!r.meta.changes) throw new Err('doppio', 'Contatto già in rubrica');
     return k;
   },
-  'rubrica.rimuovi': async (c, id) => { const u = await devoEssere(c); await fai(c.env, 'DELETE FROM contatti WHERE id = ? AND proprietario = ?', String(id), u.id); },
+  'rubrica.rimuovi': async (c, id) => { const u = await devoEssere(c); await fai(c.env, 'DELETE FROM contatti WHERE id = ? AND proprietario = ?', id, u.id); },
 
   'documenti.elenca': async (c, app) => {
     const u = await devoEssere(c), filtro = 'd.app = ?2 AND (d.proprietario = ?1 OR m.utente IS NOT NULL)', unione = 'FROM documenti d LEFT JOIN membri m ON m.documento = d.id AND m.utente = ?1 WHERE ' + filtro;
     const [docs, mem] = await c.env.DB.batch([
-      c.env.DB.prepare('SELECT d.*, m.ruolo AS m_ruolo ' + unione + ' ORDER BY d.modificato DESC, d.id').bind(u.id, String(app)),
-      c.env.DB.prepare('SELECT x.documento, x.utente FROM membri x WHERE x.documento IN (SELECT d.id ' + unione + ') ORDER BY x.dal, x.rowid').bind(u.id, String(app))
+      c.env.DB.prepare('SELECT d.*, m.ruolo AS m_ruolo ' + unione + ' ORDER BY d.modificato DESC, d.id').bind(u.id, app),
+      c.env.DB.prepare('SELECT x.documento, x.utente FROM membri x WHERE x.documento IN (SELECT d.id ' + unione + ') ORDER BY x.dal, x.rowid').bind(u.id, app)
     ]);
     const perDoc = {}; mem.results.forEach((m) => { (perDoc[m.documento] = perDoc[m.documento] || []).push(m.utente); });
     return docs.results.filter((d) => d.proprietario === u.id || livello(d.m_ruolo) >= 0).map((d) => Object.assign(documento(d, d.proprietario === u.id ? 'admin' : d.m_ruolo, u.id), { membri: [d.proprietario].concat(perDoc[d.id] || []) }));
   },
   /* l'ospite che ha solo il codice del suo link non conosce l'identificativo: senza identificativo riceve il documento del suo codice (e solo quello) */
-  'documenti.apri': async (c, id) => (!c.token && c.lettura && (id === null || id === undefined || id === '') ? await ospite(c) : await legge(c, id)).d,
+  'documenti.apri': async (c, id) => (!c.token && c.lettura && (id === null || id === '') ? await ospite(c) : await legge(c, stringa(id))).d,
   'documenti.crea': async (c, app, titolo) => {
-    const u = await devoEssere(c); if (typeof app !== 'string' || !ha(APP, app)) throw new Err('app', 'App sconosciuta');
+    const u = await devoEssere(c); if (!ha(APP, app)) throw new Err('app', 'App sconosciuta');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM documenti WHERE proprietario = ?', u.id)).n >= CFG.docMax) throw new Err('limite', 'Hai raggiunto il numero massimo di documenti');
     const d = { id: uid(), app, titolo: testo(titolo, 200) || 'Senza titolo', descrizione: '', proprietario: u.id, creato: ora(), modificato: ora(), eliminato: null };
     await fai(c.env, 'INSERT INTO documenti (id, app, titolo, descrizione, proprietario, creato, modificato, eliminato) VALUES (?, ?, ?, \'\', ?, ?, ?, NULL)', d.id, d.app, d.titolo, d.proprietario, d.creato, d.modificato);
@@ -563,11 +652,16 @@ const API = {
   'documenti.rinomina': async (c, id, titolo) => { const { d } = await scrive(c, id, 'editor'); await fai(c.env, 'UPDATE documenti SET titolo = ?, modificato = ? WHERE id = ?', testo(titolo, 200) || d.titolo, ora(), d.id); await avvisa(c, d.id, 'documenti'); },
   'documenti.descrivi': async (c, id, t) => { const { d } = await scrive(c, id, 'editor'); await fai(c.env, 'UPDATE documenti SET descrizione = ?, modificato = ? WHERE id = ?', testo(t, 2000), ora(), d.id); await avvisa(c, d.id, 'documenti'); },
   'documenti.tocca': async (c, id) => { const { d } = await serve(c, id, 'editor'); if (!d.eliminato) await tocca(c, d.id); },
-  /* cestino: lo usano gli Admin. Nel cestino il documento non si legge più con i link: gli ospiti collegati vengono scollegati */
-  'documenti.elimina': async (c, id) => { const { d } = await serve(c, id, 'admin'); await fai(c.env, 'UPDATE documenti SET eliminato = ? WHERE id = ?', ora(), d.id); await stanza(c.env, d.id).ospitiFuori(null); await avvisa(c, d.id, 'documenti'); },
-  'documenti.ripristina': async (c, id) => { const { d } = await serve(c, id, 'admin'); await fai(c.env, 'UPDATE documenti SET eliminato = NULL WHERE id = ?', d.id); await avvisa(c, d.id, 'documenti'); },
-  /* eliminazione definitiva, solo dal cestino e solo per il titolare (o il master): cancella il documento con contenuto, file, membri, inviti e registro. Non si annulla */
-  'documenti.distruggi': async (c, id) => { const { d, capo } = await gestisce(c, id, 'admin'); if (!capo) throw new Err('permesso', 'Solo il titolare può eliminare per sempre il documento'); if (!d.eliminato) throw new Err('cestino', 'Prima sposta il documento nel cestino'); await distruggi(c.env, d.id); },
+  /* cestino: lo usano gli Admin. Nel cestino il documento non si legge più con i link e non si modifica: lo viene a sapere anche l'oggetto del
+     documento, che scollega gli ospiti e da quel momento rifiuta le modifiche in tempo reale, anche sulle connessioni già aperte */
+  'documenti.elimina': async (c, id) => { const { u, d } = await serve(c, id, 'admin'); await fai(c.env, 'UPDATE documenti SET eliminato = ? WHERE id = ?', ora(), d.id); await stanza(c.env, d.id).cestino(true, u.id, c.tab); },
+  'documenti.ripristina': async (c, id) => { const { u, d } = await serve(c, id, 'admin'); await fai(c.env, 'UPDATE documenti SET eliminato = NULL WHERE id = ?', d.id); await stanza(c.env, d.id).cestino(false, u.id, c.tab); },
+  /* eliminazione definitiva, solo dal cestino e solo per il titolare (o il master): cancella il documento con contenuto, file, membri, inviti e registro.
+     Non si annulla. Se a eliminare è il master in veste di master, il registro del documento resta, con una riga in più che dice chi lo ha eliminato */
+  'documenti.distruggi': async (c, id) => {
+    const { u, d, capo, veste } = await gestisce(c, id, 'admin'); if (!capo) throw new Err('permesso', 'Solo il titolare può eliminare per sempre il documento');
+    if (!d.eliminato) throw new Err('cestino', 'Prima sposta il documento nel cestino'); await distruggi(c.env, d, veste ? u : null);
+  },
 
   /* condivisione. Chi può fare cosa: l'Admin invita con ogni ruolo, cambia e toglie Editor e Lettori, ritira ogni invito, gestisce link e lettura;
      solo il titolare (o il master) tocca gli altri Admin e cede il documento; l'Editor invita come Editor o Lettore e ritira solo i propri inviti;
@@ -637,7 +731,7 @@ const API = {
     if (!i || (r !== 'admin' && i.da !== u.id)) throw new Err(i ? 'permesso' : 'assente', i ? 'Puoi inviare di nuovo solo gli inviti mandati da te' : 'Invito non trovato');
     if (d.eliminato) throw new Err('cestino', 'Il documento è nel cestino: ripristinalo per invitare');
     /* solo in modalità prova l'attesa di 24 ore si può saltare, per provare il nuovo invio */
-    const presto = c.env.EMAIL_PROVA === '1' && prova && prova.senzaAttesa === true ? 0 : await attesaInvito(c.env, d.id, i.email); if (presto) throw troppoPresto(presto);
+    const presto = c.env.EMAIL_PROVA === '1' && prova && typeof prova === 'object' && prova.senzaAttesa === true ? 0 : await attesaInvito(c.env, d.id, i.email); if (presto) throw troppoPresto(presto);
     await contaInvito(c, u);
     const x = await linkInvito(c, u, d, i.email, i.ruolo);
     if (x.inviata) {
@@ -648,22 +742,22 @@ const API = {
   },
   'condivisione.cambiaRuolo': async (c, docId, utente, ruolo) => {
     const { u, d, capo, veste } = await gestisce(c, docId, 'admin'); if (!RUOLI.includes(ruolo)) throw new Err('ruolo', 'Ruolo non valido');
-    if (String(utente) === d.proprietario) throw new Err('permesso', 'Il ruolo del titolare non si cambia: il documento si cede');
-    const m = await uno(c.env, 'SELECT m.ruolo, p.nome, p.email FROM membri m LEFT JOIN profili p ON p.id = m.utente WHERE m.documento = ? AND m.utente = ?', d.id, String(utente));
+    if (utente === d.proprietario) throw new Err('permesso', 'Il ruolo del titolare non si cambia: il documento si cede');
+    const m = await uno(c.env, 'SELECT m.ruolo, p.nome, p.email FROM membri m LEFT JOIN profili p ON p.id = m.utente WHERE m.documento = ? AND m.utente = ?', d.id, utente);
     if (!m) throw new Err('assente', 'Questa persona non è nel documento');
     /* gli Admin non si declassano tra loro: lo fa solo il titolare (o il master) */
     if (m.ruolo === 'admin' && !capo) throw new Err('permesso', 'Solo il titolare può cambiare il ruolo di un Admin');
     if (m.ruolo === ruolo) return;
     /* la condizione sul ruolo di partenza chiude la gara con un cambio contemporaneo */
-    const x = await fai(c.env, 'UPDATE membri SET ruolo = ?1 WHERE documento = ?2 AND utente = ?3 AND ruolo = ?4', ruolo, d.id, String(utente), m.ruolo);
+    const x = await fai(c.env, 'UPDATE membri SET ruolo = ?1 WHERE documento = ?2 AND utente = ?3 AND ruolo = ?4', ruolo, d.id, utente, m.ruolo);
     if (!x.meta.changes) throw new Err('permesso', 'Il ruolo è appena cambiato: riprova');
-    if (livello(ruolo) < livello(m.ruolo)) await ritira(c.env, d.id, String(utente), ruolo === 'editor' ? 'editor' : 'niente');
+    if (livello(ruolo) < livello(m.ruolo)) await ritira(c.env, d.id, utente, ruolo === 'editor' ? 'editor' : 'niente');
     await annota(c.env, d.id, u, veste, 'ruolo', 'Ruolo di ' + chiama(m) + ': da ' + (NOME_RUOLO[m.ruolo] || m.ruolo) + ' a ' + NOME_RUOLO[ruolo]); await ruoliCambiati(c, d.id);
   },
   /* cede il documento: l'altra persona, già Admin o Editor, ne diventa titolare e chi cede resta Admin. Solo il titolare (o il master).
      Il documento conta da subito sullo spazio e sul numero di documenti del nuovo titolare */
   'condivisione.cedi': async (c, docId, utente) => {
-    const { u, d, capo, veste } = await gestisce(c, docId, 'admin'); utente = String(utente);
+    const { u, d, capo, veste } = await gestisce(c, docId, 'admin');
     if (!capo) throw new Err('permesso', 'Solo il titolare può cedere il documento');
     if (utente === d.proprietario) throw new Err('esiste', 'È già il titolare');
     const m = await uno(c.env, 'SELECT m.ruolo, p.nome, p.email FROM membri m JOIN profili p ON p.id = m.utente WHERE m.documento = ? AND m.utente = ?', d.id, utente);
@@ -690,7 +784,7 @@ const API = {
       await fai(c.env, 'DELETE FROM inviti WHERE codice = ? AND documento = ?', i.codice, d.id); await stanza(c.env, d.id).ospitiFuori([i.codice]);
       await annota(c.env, d.id, u, veste, 'rimuovi', 'Invito a ' + i.email + ' ritirato');
     } else {
-      utente = String(utente); if (utente === d.proprietario) throw new Err('permesso', 'Il titolare non si toglie dal documento');
+      if (utente === d.proprietario) throw new Err('permesso', 'Il titolare non si toglie dal documento');
       const m = await uno(c.env, 'SELECT m.ruolo, p.nome, p.email FROM membri m LEFT JOIN profili p ON p.id = m.utente WHERE m.documento = ? AND m.utente = ?', d.id, utente); if (!m) return;
       if (m.ruolo === 'admin' && !capo) throw new Err('permesso', 'Solo il titolare può togliere un Admin');
       const x = await fai(c.env, 'DELETE FROM membri WHERE documento = ? AND utente = ? AND ruolo = ?', d.id, utente, m.ruolo); if (!x.meta.changes) throw new Err('permesso', 'Il ruolo è appena cambiato: riprova');
@@ -709,33 +803,44 @@ const API = {
     const { u, d, veste } = await gestisce(c, docId, 'admin'); if (!RUOLI_LINK.includes(ruolo)) throw new Err('ruolo', 'Ruolo non valido');
     if (d.eliminato) throw new Err('cestino', 'Il documento è nel cestino: ripristinalo per creare un link');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM inviti WHERE documento = ? AND usato IS NULL', d.id)).n >= CFG.invitiMax) throw new Err('limite', 'Troppi inviti in attesa su questo documento');
-    giorni = Math.max(0, Math.min(365, Math.floor(+giorni || 0)));
+    giorni = Math.max(0, Math.min(365, Math.floor(giorni)));
     const i = { codice: casuale(24), tipo: 'link', documento: d.id, ruolo, creato: ora(), scadenza: giorni ? new Date(Date.now() + giorni * 86400000).toISOString() : null, usato: null };
     await fai(c.env, 'INSERT INTO inviti (codice, tipo, documento, email, ruolo, creato, scadenza, usato, da) VALUES (?, \'link\', ?, NULL, ?, ?, ?, NULL, ?)', i.codice, i.documento, i.ruolo, i.creato, i.scadenza, u.id);
     await annota(c.env, d.id, u, veste, 'link', 'Link con ruolo ' + NOME_RUOLO[ruolo] + ' creato' + (giorni ? ', valido ' + giorni + ' giorni' : ''));
     return i;
   },
-  'condivisione.links': async (c, docId) => { const { d } = await gestisce(c, docId, 'admin'); return tutti(c.env, 'SELECT codice, tipo, documento, ruolo, creato, scadenza, usato FROM inviti WHERE documento = ? AND tipo IN (\'link\', \'lettura\') ORDER BY creato, rowid', d.id); },
-  'condivisione.revocaLink': async (c, codice) => {
-    const i = await uno(c.env, 'SELECT documento, tipo, ruolo FROM inviti WHERE codice = ? AND tipo IN (\'link\', \'lettura\')', testo(codice, 80)); await devoEssere(c); if (!i) return;
-    const { u, veste } = await gestisce(c, i.documento, 'admin'); await fai(c.env, 'DELETE FROM inviti WHERE codice = ? AND tipo IN (\'link\', \'lettura\')', testo(codice, 80));
-    if (i.tipo === 'lettura') await stanza(c.env, i.documento).ospitiFuori([testo(codice, 80)]);
-    await annota(c.env, i.documento, u, veste, 'revoca', i.tipo === 'lettura' ? 'Link di lettura revocato' : 'Link con ruolo ' + (NOME_RUOLO[i.ruolo] || i.ruolo) + ' revocato');
+  /* i link del documento, con chi li ha creati e un identificativo pubblico (che non è il codice). Al master che non è nel documento il codice
+     non arriva: con il codice di un link leggerebbe o entrerebbe senza essersi aggiunto. Vede che il link esiste, e lo può revocare */
+  'condivisione.links': async (c, docId) => {
+    const { d, veste, vero } = await gestisce(c, docId, 'admin'), celato = !!veste && !vero;
+    const l = await tutti(c.env, 'SELECT i.codice, i.tipo, i.documento, i.ruolo, i.creato, i.scadenza, i.usato, i.da, p.nome AS da_nome, p.email AS da_email FROM inviti i LEFT JOIN profili p ON p.id = i.da WHERE i.documento = ? AND i.tipo IN (\'link\', \'lettura\') ORDER BY i.creato, i.rowid', d.id);
+    return Promise.all(l.map(async (i) => ({ id: await idLink(i.codice), codice: celato ? null : i.codice, tipo: i.tipo, documento: i.documento, ruolo: i.ruolo, creato: i.creato, scadenza: i.scadenza, usato: i.usato, da: { utente: i.da || null, nome: i.da_nome || i.da_email || 'Utente' } })));
   },
+  /* revoca un link: con il suo codice, oppure (per chi il codice non lo vede) con il documento e l'identificativo pubblico del link */
+  'condivisione.revocaLink': async (c, codice, docId) => {
+    await devoEssere(c); codice = testo(codice, 80); let g = null, i = null;
+    if (docId) { g = await gestisce(c, docId, 'admin'); for (const x of await tutti(c.env, 'SELECT codice, documento, tipo, ruolo FROM inviti WHERE documento = ? AND tipo IN (\'link\', \'lettura\') ORDER BY creato, rowid', g.d.id)) { if (x.codice === codice || await idLink(x.codice) === codice) { i = x; break; } } }
+    else i = await uno(c.env, 'SELECT codice, documento, tipo, ruolo FROM inviti WHERE codice = ? AND tipo IN (\'link\', \'lettura\')', codice);
+    if (!i) return; g = g || await gestisce(c, i.documento, 'admin');
+    await fai(c.env, 'DELETE FROM inviti WHERE codice = ? AND tipo IN (\'link\', \'lettura\')', i.codice);
+    if (i.tipo === 'lettura') await stanza(c.env, i.documento).ospitiFuori([i.codice]);
+    await annota(c.env, i.documento, g.u, g.veste, 'revoca', i.tipo === 'lettura' ? 'Link di lettura revocato' : 'Link con ruolo ' + (NOME_RUOLO[i.ruolo] || i.ruolo) + ' revocato');
+  },
+  /* chi apre un link con ruolo da collegato entra nel documento con quel ruolo. Se è un master, l'ingresso porta il suo segno come ogni altro suo ingresso */
   'condivisione.usaLink': async (c, codice) => {
     const u = await devoEssere(c), i = await uno(c.env, 'SELECT i.documento, i.ruolo, i.scadenza, d.proprietario FROM inviti i JOIN documenti d ON d.id = i.documento WHERE i.codice = ? AND i.tipo = \'link\'', testo(codice, 80));
     if (!i || !RUOLI_LINK.includes(i.ruolo)) throw new Err('link', 'Link non valido o revocato');
     if (i.scadenza && new Date(i.scadenza) < new Date()) throw new Err('scaduto', 'Il link è scaduto');
     if (i.proprietario !== u.id) {
       const m = await uno(c.env, 'SELECT ruolo FROM membri WHERE documento = ? AND utente = ?', i.documento, u.id);
-      if (!m || livello(m.ruolo) < livello(i.ruolo)) { await mettiMembro(c.env, i.documento, u.id, i.ruolo).run(); await annota(c.env, i.documento, u, 0, 'entra', 'Ingresso con un link, come ' + NOME_RUOLO[i.ruolo]); await ruoliCambiati(c, i.documento); }
+      if (!m || livello(m.ruolo) < livello(i.ruolo)) { await mettiMembro(c.env, i.documento, u.id, i.ruolo).run(); await annota(c.env, i.documento, u, u.master ? 1 : 0, 'entra', 'Ingresso con un link, come ' + NOME_RUOLO[i.ruolo] + (u.master ? ', da master' : '')); await ruoliCambiati(c, i.documento); }
     }
     return i.documento;
   },
   /* lettura con il link, senza conto: è un interruttore del documento. Spegnerla fa cadere per sempre i link di lettura e la lettura dai link
      d'invito già mandati, e scollega gli ospiti; riaccenderla vale per i link e gli inviti nuovi */
   'condivisione.lettura': async (c, docId, accesa) => {
-    const { u, d, veste } = await gestisce(c, docId, 'admin'); accesa = !!accesa;
+    const { u, d, veste } = await gestisce(c, docId, 'admin');
     if (accesa) await fai(c.env, 'UPDATE documenti SET lettura = 1 WHERE id = ?', d.id);
     else {
       await c.env.DB.batch([c.env.DB.prepare('UPDATE documenti SET lettura = 0 WHERE id = ?').bind(d.id), c.env.DB.prepare('DELETE FROM inviti WHERE documento = ? AND tipo = \'lettura\'').bind(d.id), c.env.DB.prepare('UPDATE inviti SET lettura = NULL WHERE documento = ?').bind(d.id)]);
@@ -750,7 +855,7 @@ const API = {
     if (d.eliminato) throw new Err('cestino', 'Il documento è nel cestino: ripristinalo per creare un link');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM inviti WHERE documento = ? AND usato IS NULL', d.id)).n >= CFG.invitiMax) throw new Err('limite', 'Troppi inviti in attesa su questo documento');
     /* solo in modalità prova la scadenza si può chiedere a pochi istanti, per provarla */
-    const breve = c.env.EMAIL_PROVA === '1' && giorni && typeof giorni === 'object' && giorni.provaMs > 0 ? Math.min(+giorni.provaMs, 86400000) : 0; giorni = breve ? 0 : Math.max(0, Math.min(365, Math.floor(+giorni || 0)));
+    const breve = c.env.EMAIL_PROVA === '1' && giorni && typeof giorni === 'object' && numero(giorni.provaMs) > 0 ? Math.min(numero(giorni.provaMs), 86400000) : 0; giorni = breve ? 0 : Math.max(0, Math.min(365, Math.floor(numero(giorni))));
     const i = { codice: casuale(40), scadenza: breve || giorni ? new Date(Date.now() + (breve || giorni * 86400000)).toISOString() : null };
     /* la condizione sull'interruttore chiude la gara con chi lo spegne nello stesso momento */
     const x = await fai(c.env, 'INSERT INTO inviti (codice, tipo, documento, email, ruolo, creato, scadenza, usato, da) SELECT ?1, \'lettura\', ?2, NULL, \'ospite\', ?3, ?4, NULL, ?5 WHERE EXISTS (SELECT 1 FROM documenti WHERE id = ?2 AND lettura = 1)', i.codice, d.id, ora(), i.scadenza, u.id);
@@ -777,17 +882,24 @@ const API = {
 
   /* gestione della piattaforma, solo per il master: dei documenti vede i dati di gestione, mai il contenuto */
   'master.documenti': async (c, ricerca, pagina) => {
-    await devoMaster(c); ricerca = testo(ricerca, 100).toLowerCase(); pagina = Math.max(1, Math.min(100000, Math.floor(+pagina || 1)));
+    await devoMaster(c); ricerca = testo(ricerca, 100).toLowerCase(); pagina = Math.max(1, Math.min(100000, Math.floor(pagina)));
     const r = await tutti(c.env, 'SELECT d.id, d.titolo, d.app, d.modificato, d.eliminato, d.proprietario, p.nome, p.email, 1 + (SELECT COUNT(*) FROM membri m WHERE m.documento = d.id) AS persone FROM documenti d LEFT JOIN profili p ON p.id = d.proprietario ' +
       'WHERE ?1 = \'\' OR instr(lower(d.titolo), ?1) > 0 OR instr(lower(COALESCE(p.email, \'\')), ?1) > 0 OR instr(lower(COALESCE(p.nome, \'\')), ?1) > 0 ORDER BY d.modificato DESC, d.id LIMIT ?2 OFFSET ?3', ricerca, CFG.gestionePagina + 1, (pagina - 1) * CFG.gestionePagina);
     return { documenti: r.slice(0, CFG.gestionePagina).map((d) => ({ id: d.id, titolo: d.titolo, app: d.app, titolare: { utente: d.proprietario, nome: d.nome || '', email: d.email || '' }, persone: d.persone, modificato: d.modificato, eliminato: d.eliminato || null })), pagina, altre: r.length > CFG.gestionePagina };
   },
-  'master.registro': async (c, docId) => { await devoMaster(c); if (!(await uno(c.env, 'SELECT 1 AS x FROM documenti WHERE id = ?', String(docId)))) throw new Err('assente', 'Documento non trovato'); return leggiRegistro(c.env, String(docId)); },
+  /* il registro di un documento, anche di uno che il master ha eliminato per sempre. Senza documento: le ultime azioni fatte in veste di master
+     su tutta la piattaforma, ciascuna con il documento e il suo titolo */
+  'master.registro': async (c, docId) => {
+    await devoMaster(c);
+    if (!docId) return vociRegistro(await tutti(c.env, 'SELECT g.il, g.chi, g.nome, g.master, g.azione, g.dettaglio, g.documento, p.nome AS oggi, COALESCE(d.titolo, e.titolo, \'\') AS titolo FROM registro g LEFT JOIN profili p ON p.id = g.chi LEFT JOIN documenti d ON d.id = g.documento LEFT JOIN eliminati e ON e.documento = g.documento WHERE g.master = 1 ORDER BY g.id DESC LIMIT ' + CFG.registroLetto));
+    if (!(await uno(c.env, 'SELECT 1 AS x FROM documenti WHERE id = ?1 UNION ALL SELECT 1 FROM eliminati WHERE documento = ?1', docId))) throw new Err('assente', 'Documento non trovato');
+    return leggiRegistro(c.env, docId);
+  },
 
   /* file: il contenuto sta nell'oggetto del documento, qui solo la scheda */
   'file.carica': async (c, docId, dataUrl, nome, tipo) => {
     const { d } = await scrive(c, docId, 'editor');
-    if (typeof dataUrl !== 'string' || dataUrl.indexOf('data:') !== 0 || dataUrl.indexOf(',') < 0) throw new Err('file', 'File non valido');
+    if (dataUrl.indexOf('data:') !== 0 || dataUrl.indexOf(',') < 0) throw new Err('file', 'File non valido');
     const dim = pesoDataUrl(dataUrl); if (dim > CFG.fileMax) throw new Err('peso', 'Il file supera 5 MB');
     if ((await uno(c.env, 'SELECT COALESCE(SUM(dimensione), 0) AS n FROM file WHERE documento = ?', d.id)).n + dim > CFG.fileDocMax) throw new Err('peso', 'Lo spazio per i file di questo documento è esaurito');
     if ((await uno(c.env, 'SELECT COALESCE(SUM(f.dimensione), 0) AS n FROM file f JOIN documenti x ON x.id = f.documento WHERE x.proprietario = ?', d.proprietario)).n + dim > CFG.fileUtenteMax) throw new Err('peso', 'Lo spazio per i file del titolare del documento è esaurito');
@@ -797,14 +909,14 @@ const API = {
     try { await stanza(c.env, d.id).fileScrivi(f.id, dataUrl); } catch (e) { await fai(c.env, 'DELETE FROM file WHERE id = ?', f.id); throw e; }
     return f;
   },
-  'file.url': async (c, id) => { if (c.token || !c.lettura) await devoEssere(c); else await ospite(c); const f = await uno(c.env, 'SELECT documento FROM file WHERE id = ?', String(id)); if (!f) return null; await legge(c, f.documento); return stanza(c.env, f.documento).fileLeggi(String(id)); },
-  'file.elimina': async (c, id) => { await devoEssere(c); const f = await uno(c.env, 'SELECT documento FROM file WHERE id = ?', String(id)); if (!f) return; await scrive(c, f.documento, 'editor'); await stanza(c.env, f.documento).fileElimina(String(id)); await fai(c.env, 'DELETE FROM file WHERE id = ?', String(id)); },
+  'file.url': async (c, id) => { if (c.token || !c.lettura) await devoEssere(c); else await ospite(c); const f = await uno(c.env, 'SELECT documento FROM file WHERE id = ?', id); if (!f) return null; await legge(c, f.documento); return stanza(c.env, f.documento).fileLeggi(id); },
+  'file.elimina': async (c, id) => { await devoEssere(c); const f = await uno(c.env, 'SELECT documento FROM file WHERE id = ?', id); if (!f) return; await scrive(c, f.documento, 'editor'); await stanza(c.env, f.documento).fileElimina(id); await fai(c.env, 'DELETE FROM file WHERE id = ?', id); },
 
   /* per l'ospite la board arriva senza commenti e senza storico */
   'zeno.carica': async (c, id) => { const x = await legge(c, id); return stanza(c.env, x.d.id).zCarica(!!x.ospite); },
   'zeno.applica': async (c, id, ops) => {
     const { u, r, d } = await scrive(c, id, 'lettore');
-    if (!Array.isArray(ops) || ops.length > CFG.opsMax) throw new Err('ops', 'Operazioni non valide');
+    if (!ops || ops.length > CFG.opsMax) throw new Err('ops', 'Operazioni non valide');
     const x = await stanza(c.env, d.id).zApplica(u.id, r, ops, c.tab);
     if (x.applicate) await tocca(c, d.id);
     return x.esito;
@@ -818,28 +930,57 @@ const API = {
   'zeno.avanzamento': async (c, id) => { const { d } = await legge(c, id); return stanza(c.env, d.id).zAvanzamento(); },
   'zeno.importa': async (c, id, b) => { const { d } = await scrive(c, id, 'admin'); esito(await stanza(c.env, d.id).zImporta(b, c.tab)); await tocca(c, d.id); },
   /* le viste salvate tornano nell'ordine in cui sono state salvate, come nell'adattatore locale: una vista salvata di nuovo va in fondo */
-  'zeno.viste': async (c, boardId) => { const u = await devoEssere(c); return (await tutti(c.env, 'SELECT v FROM viste WHERE utente = ? AND board = ? ORDER BY rowid', u.id, String(boardId))).map((r) => JSON.parse(r.v)); },
+  'zeno.viste': async (c, boardId) => { const u = await devoEssere(c); return (await tutti(c.env, 'SELECT v FROM viste WHERE utente = ? AND board = ? ORDER BY rowid', u.id, boardId)).map((r) => JSON.parse(r.v)); },
   'zeno.salvaVista': async (c, v) => {
-    if (!v || !chiave(v.id) || !chiave(v.board)) throw new Err('vista', 'Vista non valida');
+    if (!chiave(v.id) || !chiave(v.board)) throw new Err('vista', 'Vista non valida');
     const { u } = await serve(c, v.board, 'lettore');
     const t = JSON.stringify(v); if (t.length > 20000) throw new Err('peso', 'Vista troppo grande');
     if ((await uno(c.env, 'SELECT COUNT(*) AS n FROM viste WHERE utente = ? AND id <> ?', u.id, v.id)).n >= CFG.visteMax) throw new Err('limite', 'Hai raggiunto il numero massimo di viste salvate');
     await c.env.DB.batch([c.env.DB.prepare('DELETE FROM viste WHERE utente = ? AND id = ?').bind(u.id, v.id), c.env.DB.prepare('INSERT INTO viste (utente, id, board, v) VALUES (?, ?, ?, ?)').bind(u.id, v.id, v.board, t)]);
   },
-  'zeno.eliminaVista': async (c, id) => { const u = await devoEssere(c); await fai(c.env, 'DELETE FROM viste WHERE utente = ? AND id = ?', u.id, String(id)); },
+  'zeno.eliminaVista': async (c, id) => { const u = await devoEssere(c); await fai(c.env, 'DELETE FROM viste WHERE utente = ? AND id = ?', u.id, id); },
 
   'iris.versioni': async (c, id) => { const { d } = await serve(c, id, 'lettore'); return stanza(c.env, d.id).irisVersioni(); },
-  'iris.salvaVersione': async (c, id, stato, nota, automatica) => { const { u, d } = await scrive(c, id, 'editor'); await stanza(c.env, d.id).irisSalvaVersione(u.id, stato === undefined ? null : stato, testo(nota, 200), !!automatica); },
-  'iris.leggiVersione': async (c, id, vid) => { const { d } = await serve(c, id, 'lettore'); return stanza(c.env, d.id).irisLeggiVersione(String(vid)); },
+  'iris.salvaVersione': async (c, id, stato, nota, automatica) => { const { u, d } = await scrive(c, id, 'editor'); await stanza(c.env, d.id).irisSalvaVersione(u.id, stato, testo(nota, 200), automatica); },
+  'iris.leggiVersione': async (c, id, vid) => { const { d } = await serve(c, id, 'lettore'); return stanza(c.env, d.id).irisLeggiVersione(vid); },
   'iris.commenti': async (c, id) => { const { d } = await serve(c, id, 'lettore'); return stanza(c.env, d.id).irisCommenti(); },
-  'iris.commenta': async (c, id, oggetto, t) => { const { u, d } = await scrive(c, id, 'lettore'); return esito(await stanza(c.env, d.id).irisCommenta(u.id, oggetto === undefined ? null : oggetto, testo(t, 5000), c.tab)); },
-  'iris.aggiornaCommento': async (c, id, cid, dati) => { const { u, r, d } = await scrive(c, id, 'lettore'); esito(await stanza(c.env, d.id).irisAggiornaCommento(u.id, r, String(cid), dati && typeof dati === 'object' ? dati : {}, c.tab)); }
+  'iris.commenta': async (c, id, oggetto, t) => { const { u, d } = await scrive(c, id, 'lettore'); return esito(await stanza(c.env, d.id).irisCommenta(u.id, oggetto, testo(t, 5000), c.tab)); },
+  'iris.aggiornaCommento': async (c, id, cid, dati) => { const { u, r, d } = await scrive(c, id, 'lettore'); esito(await stanza(c.env, d.id).irisAggiornaCommento(u.id, r, cid, dati, c.tab)); }
 };
 
-/* cancella un documento per sempre: contenuto nell'oggetto (che chiude chi è collegato, ospiti compresi), poi le righe nel database */
-async function distruggi(env, docId) {
-  await stanza(env, docId).distruggi();
-  await env.DB.batch(['file', 'membri', 'inviti', 'collegamenti', 'registro'].map((t) => env.DB.prepare('DELETE FROM ' + t + ' WHERE documento = ?').bind(docId)).concat([env.DB.prepare('DELETE FROM viste WHERE board = ?').bind(docId), env.DB.prepare('DELETE FROM documenti WHERE id = ?').bind(docId)]));
+/* cancella un documento per sempre: contenuto nell'oggetto (che chiude chi è collegato, ospiti compresi), poi le righe nel database.
+   traccia: il master, quando elimina in veste di master. Allora il registro del documento resta, con la riga dell'eliminazione (titolo e titolare),
+   e del documento si conserva il titolo: lo leggono master.registro e l'elenco delle azioni dei master. La pulizia li toglie dopo un anno */
+async function distruggi(env, d, traccia) {
+  const DB = env.DB, t = traccia ? await uno(env, 'SELECT nome, email FROM profili WHERE id = ?', d.proprietario) : null;
+  await stanza(env, d.id).distruggi();
+  await DB.batch(['file', 'membri', 'inviti', 'collegamenti'].concat(traccia ? [] : ['registro']).map((x) => DB.prepare('DELETE FROM ' + x + ' WHERE documento = ?').bind(d.id)).concat(
+    [DB.prepare('DELETE FROM viste WHERE board = ?').bind(d.id), DB.prepare('DELETE FROM documenti WHERE id = ?').bind(d.id)],
+    traccia ? [rigaRegistro(env, d.id, traccia, 1, 'elimina', 'Documento "' + testo(d.titolo, 120) + '" eliminato per sempre. Titolare: ' + (t ? [t.nome, t.email].filter(Boolean).join(', ') : 'conto non più presente')),
+      DB.prepare('INSERT INTO eliminati (documento, titolo, app, il) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(documento) DO UPDATE SET titolo = ?2, il = ?4').bind(d.id, d.titolo, d.app, ora())] : []));
+}
+
+/* pulizia regolare, a ogni ora (triggers in wrangler.jsonc): toglie ciò che è scaduto e non serve più. Un solo gruppo di istruzioni, ciascuna
+   su un indice o su una tabella piccola, e ciascuna cancella al più CFG.puliziaMax righe: un arretrato si smaltisce nei passaggi seguenti.
+   Nell'ordine: sessioni scadute; lasciapassare scaduti; connessioni annotate per sessioni che non ci sono più; codici di accesso scaduti da più
+   di un'ora (è la finestra del loro conto orario; qui spariscono anche le righe lasciate dal Worker della 0.6, che portavano l'indirizzo);
+   errori di password più vecchi di un giorno; contatori dei giorni passati (e quelli della 0.6, che cominciano con una lettera); invii degli
+   inviti più vecchi di 24 ore; registro e titolo dei documenti eliminati dal master da più di un anno.
+   Il registro dei documenti vivi si accorcia da solo a ogni riga nuova (annota) */
+async function pulizia(env) {
+  const DB = env.DB, adesso = Date.now(), L = ' LIMIT ' + CFG.puliziaMax, vecchi = new Date(adesso - CFG.tracciaGiorni * 86400000).toISOString();
+  const r = await DB.batch([
+    DB.prepare('DELETE FROM sessioni WHERE scade < ?' + L).bind(adesso),
+    DB.prepare('DELETE FROM lasciapassare WHERE scade < ?' + L).bind(adesso),
+    DB.prepare('DELETE FROM collegamenti WHERE sessione NOT IN (SELECT token FROM sessioni)' + L),
+    DB.prepare('DELETE FROM codici WHERE scade < ?1 AND finestra < ?1' + L).bind(adesso - 3600000),
+    DB.prepare('DELETE FROM tentativi WHERE visto < ?1 AND blocco < ?2' + L).bind(adesso - 86400000, adesso),
+    DB.prepare('DELETE FROM contatori WHERE chiave < ?1 OR chiave >= \'a\'' + L).bind(ora().slice(0, 10)),
+    DB.prepare('DELETE FROM inviti_spediti WHERE il < ?' + L).bind(adesso - CFG.rinvioOre * 3600000),
+    DB.prepare('DELETE FROM registro WHERE documento IN (SELECT documento FROM eliminati WHERE il < ?)' + L).bind(vecchi),
+    DB.prepare('DELETE FROM eliminati WHERE il < ? AND documento NOT IN (SELECT documento FROM registro)' + L).bind(vecchi)
+  ]);
+  return r.map((x) => x.meta.changes);
 }
 
 /* tempo reale: il gettone viaggia nel sottoprotocollo, mai nell'indirizzo. L'ospite si presenta con il sottoprotocollo "np-lettura" e il suo codice di lettura */
@@ -848,18 +989,43 @@ async function socket(req, env, url) {
   const prot = (req.headers.get('Sec-WebSocket-Protocol') || '').split(',').map((s) => s.trim()), lettura = prot[0] === 'np-lettura';
   if ((prot[0] !== 'np' && !lettura) || !prot[1]) throw new Err('accesso', 'Accesso richiesto');
   let docId; try { docId = decodeURIComponent(url.pathname.slice(4)); } catch (e) { throw new Err('assente', 'Documento non trovato'); }
+  const c = { env, ip: req.headers.get('CF-Connecting-IP') || 'locale', tab: testo(prot[2], 40), token: lettura ? null : prot[1], lettura: lettura ? prot[1] : null, app: appDi(req.headers.get('Origin')), ua: req.headers.get('User-Agent') };
+  await frenoGenerale(c);
+  /* solo in modalità prova la connessione può chiedere un ricontrollo più frequente di quello normale, per provarlo */
+  const ogni = env.EMAIL_PROVA === '1' && numero(url.searchParams.get('provaMs')) >= 200 ? numero(url.searchParams.get('provaMs')) : undefined;
   if (lettura) {
     /* un codice che non vale (lettura spenta, link revocato o scaduto, altro documento) apre e chiude subito con il codice 4403, così il client sa che non deve riprovare */
-    const c = { env, lettura: prot[1], ip: req.headers.get('CF-Connecting-IP') || 'locale' }; let o = null;
-    try { o = await ospite(c); } catch (e) { if (!(e instanceof Err) || e.codice !== 'link') throw e; }
+    let o = null; try { o = await ospite(c); } catch (e) { if (!(e instanceof Err) || e.codice !== 'link') throw e; }
     if (!o || o.doc !== docId) { const coppia = new WebSocketPair(); coppia[1].accept(); coppia[1].close(4403, 'lettura non valida'); return new Response(null, { status: 101, webSocket: coppia[0], headers: { 'Sec-WebSocket-Protocol': 'np-lettura' } }); }
-    return stanza(env, o.doc).fetch(new Request('https://stanza/ws', { headers: { Upgrade: 'websocket', 'x-np': JSON.stringify({ ospite: true, ruolo: 'ospite', link: o.link, tab: testo(prot[2], 40), doc: o.doc, scade: o.scade || 0 }) } }));
+    return stanza(env, o.doc).fetch(new Request('https://stanza/ws', { headers: { Upgrade: 'websocket', 'x-np': JSON.stringify({ ospite: true, ruolo: 'ospite', link: o.link, lh: o.impronta || undefined, tab: c.tab, doc: o.doc, scade: o.scade || 0, visto: Date.now(), ogni, cestino: false }) } }));
   }
-  const c = { env, token: prot[1], tab: testo(prot[2], 40), app: appDi(req.headers.get('Origin')), ua: req.headers.get('User-Agent') };
   const { u, r, d } = await serve(c, docId, 'lettore');
-  /* l'oggetto riceve anche l'impronta della sessione, per chiudere la connessione quando la sessione finisce, e la scadenza di quella breve */
-  return stanza(env, d.id).fetch(new Request('https://stanza/ws', { headers: { Upgrade: 'websocket', 'x-np': JSON.stringify({ uid: u.id, ruolo: r, tab: c.tab, doc: d.id, ses: c.s.h, scade: c.s.persistente ? 0 : c.s.scade, visto: Date.now() }) } }));
+  /* l'oggetto riceve anche l'impronta della sessione, per chiudere la connessione quando la sessione finisce, la scadenza di quella breve
+     e se il documento è nel cestino (dove non si modifica) */
+  return stanza(env, d.id).fetch(new Request('https://stanza/ws', { headers: { Upgrade: 'websocket', 'x-np': JSON.stringify({ uid: u.id, ruolo: r, tab: c.tab, doc: d.id, ses: c.s.h, scade: c.s.persistente ? 0 : c.s.scade, visto: Date.now(), ogni, cestino: !!d.eliminato }) } }));
 }
+
+/* forma dei parametri di ogni funzione, nell'ordine: è l'unico punto in cui entrano i valori mandati dal client, prima di ogni altra cosa.
+   t: testo o identificativo (un numero vale scritto in cifre; ogni altra cosa è testo vuoto); n: numero finito (altrimenti 0); b: vero o falso;
+   o: oggetto semplice (altrimenti vuoto); l: elenco (altrimenti nulla); x: qualunque valore, che la funzione legge da sé senza convertirlo
+   (ciò che si conserva così com'è, e i pochi parametri in cui "assente" e "sbagliato" non sono la stessa cosa).
+   Gli argomenti oltre la forma dichiarata non arrivano alla funzione: una funzione senza forma non ne riceve nessuno */
+const TIPI = { t: stringa, n: numero, b: (v) => !!v, o: (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : {}, l: (v) => Array.isArray(v) ? v : null, x: (v) => v === undefined ? null : v };
+const FORMA = {
+    'accesso.entra': 'ttx', 'accesso.impostaPassword': 'tt', 'accesso.inviaCodice': 't', 'accesso.verificaCodice': 'tttx', 'accesso.verificaLink': 'tx', 'accesso.utente': '', 'accesso.esci': '',
+    'accesso.esciOvunque': '', 'accesso.sessioni': '', 'accesso.chiudiSessione': 't', 'accesso.esciAltri': '', 'accesso.lasciapassare': 't', 'accesso.usaLasciapassare': 't',
+    'profilo.salva': 'o', 'profilo.elimina': 't', 'profilo.leggi': 'l', 'rubrica.elenca': '', 'rubrica.aggiungi': 'o', 'rubrica.rimuovi': 't',
+    'documenti.elenca': 't', 'documenti.apri': 'x', 'documenti.crea': 'tt', 'documenti.rinomina': 'tt', 'documenti.descrivi': 'tt', 'documenti.tocca': 't', 'documenti.elimina': 't', 'documenti.ripristina': 't', 'documenti.distruggi': 't',
+    'condivisione.membri': 't', 'condivisione.invita': 'ttt', 'condivisione.rinvia': 'ttx', 'condivisione.cambiaRuolo': 'ttt', 'condivisione.cedi': 'tt', 'condivisione.rimuovi': 'ttx', 'condivisione.esci': 't',
+    'condivisione.creaLink': 'ttn', 'condivisione.links': 't', 'condivisione.revocaLink': 'tt', 'condivisione.usaLink': 't', 'condivisione.lettura': 'tb', 'condivisione.linkLettura': 'tx', 'condivisione.registro': 't',
+    'invito.leggi': 't', 'invito.codice': 't', 'invito.entra': 'tttx', 'master.documenti': 'tn', 'master.registro': 't',
+    'file.carica': 'tttt', 'file.url': 't', 'file.elimina': 't',
+    'zeno.carica': 't', 'zeno.applica': 'tl', 'zeno.mie': '', 'zeno.avanzamento': 't', 'zeno.importa': 'to', 'zeno.viste': 't', 'zeno.salvaVista': 'o', 'zeno.eliminaVista': 't',
+    'iris.versioni': 't', 'iris.salvaVersione': 'txtb', 'iris.leggiVersione': 'tt', 'iris.commenti': 't', 'iris.commenta': 'txt', 'iris.aggiornaCommento': 'tto'
+};
+const ingresso = (f, a) => Array.from(FORMA[f] || '', (t, i) => TIPI[t](Array.isArray(a) ? a[i] : undefined));
+/* solo in modalità prova una chiamata può chiedere tetti giornalieri suoi (ridotti) e uno spazio suo in cui contarli */
+const provaDi = (p) => p && typeof p === 'object' ? { spazio: chiave(p.spazio) ? p.spazio : 'prova', tetti: p.tetti && typeof p.tetti === 'object' ? Object.fromEntries(Object.keys(TETTI).filter((k) => typeof p.tetti[k] === 'number' && p.tetti[k] >= 0).map((k) => [k, p.tetti[k]])) : null } : null;
 
 export default {
   async fetch(req, env) {
@@ -875,12 +1041,12 @@ export default {
         const grezzo = await req.text(); if (grezzo.length > CFG.corpoMax) throw new Err('peso', 'Richiesta troppo grande');
         /* la chiave __proto__ si scarta all'ingresso: copiata in un oggetto ne cambierebbe il prototipo */
         let corpo; try { corpo = JSON.parse(grezzo, (k, v) => k === '__proto__' ? undefined : v); } catch (e) { throw new Err('richiesta', 'Richiesta non valida'); }
-        const fn = corpo && Object.prototype.hasOwnProperty.call(API, corpo.f) ? API[corpo.f] : null;
-        if (!fn) throw new Err('assente', 'Funzione sconosciuta');
+        const f = corpo && typeof corpo === 'object' && typeof corpo.f === 'string' && ha(API, corpo.f) ? corpo.f : null;
+        if (!f) throw new Err('assente', 'Funzione sconosciuta');
         const aut = req.headers.get('Authorization') || '';
-        const c = { env, ip: req.headers.get('CF-Connecting-IP') || 'locale', app: typeof corpo.app === 'string' && ha(APP, corpo.app) ? corpo.app : null, tab: testo(corpo.tab, 40), token: aut.indexOf('Bearer ') === 0 ? aut.slice(7) : null, lettura: aut.indexOf('Lettura ') === 0 ? aut.slice(8) : null, origine: o, ua: req.headers.get('User-Agent') };
-        if (c.token && env.FRENO) { const u = await io(c); if (u) await freno(env.FRENO, u.id); }
-        const r = await fn(c, ...(Array.isArray(corpo.a) ? corpo.a : []));
+        const c = { env, ip: req.headers.get('CF-Connecting-IP') || 'locale', app: typeof corpo.app === 'string' && ha(APP, corpo.app) ? corpo.app : null, tab: testo(corpo.tab, 40), token: aut.indexOf('Bearer ') === 0 ? aut.slice(7) : null, lettura: aut.indexOf('Lettura ') === 0 ? aut.slice(8) : null, origine: o, ua: req.headers.get('User-Agent'), prova: env.EMAIL_PROVA === '1' ? provaDi(corpo.prova) : null };
+        await frenoGenerale(c);
+        const r = await API[f](c, ...ingresso(f, corpo.a));
         return json({ r: r === undefined ? null : r });
       }
       if (url.pathname.indexOf('/ws/') === 0) return await socket(req, env, url);
@@ -891,7 +1057,9 @@ export default {
       console.error(e && e.stack ? e.stack : e);
       return json({ errore: { codice: 'server', messaggio: 'Errore del server: riprova tra poco' } }, 500);
     }
-  }
+  },
+  /* la sveglia di ogni ora: la pulizia */
+  async scheduled(evento, env) { await pulizia(env); }
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -901,7 +1069,8 @@ export default {
    --------------------------------------------------------------------------------------------- */
 const TAB_Z = ['gruppi', 'colonne', 'elementi', 'commenti', 'allegati'];
 const vuotaZ = () => ({ gruppi: {}, colonne: {}, elementi: {}, celle: {}, commenti: {}, allegati: {}, storico: [] });
-const ordina = (l) => l.slice().sort((a, b) => (a.ordine || 0) - (b.ordine || 0));
+/* l'ordine lo scrivono i client: ciò che non è un numero vale zero */
+const ordina = (l) => l.slice().sort((a, b) => numero(a.ordine) - numero(b.ordine));
 const PEZZO = 1024 * 1024, VERSIONI = 30, UP_MAX = 1900000;
 const cornice = (tipo, dati) => { const o = new Uint8Array(dati.length + 1); o[0] = tipo; o.set(dati, 1); return o; };
 
@@ -936,7 +1105,7 @@ function calcola(b) {
   const cols = ordina(Object.values(b.colonne).filter((c) => c && !c.eliminato));
   const st = cols.find((c) => c.tipo === 'stato' && opzioni(c).some((o) => o.fatto)) || cols.find((c) => c.tipo === 'stato');
   const opz = opzioni(st), esplicite = opz.some((o) => o.fatto);
-  const fatte = new Set(opz.filter((o) => esplicite ? o.fatto : /^(fatto|completat|done|chiuso|pubblicat)/i.test(String(o.nome))).map((o) => o.id));
+  const fatte = new Set(opz.filter((o) => esplicite ? o.fatto : /^(fatto|completat|done|chiuso|pubblicat)/i.test(stringa(o.nome))).map((o) => o.id));
   const gruppo = (e) => typeof e.gruppo === 'string' && ha(b.gruppi, e.gruppo) ? b.gruppi[e.gruppo] : null, elem = (id) => typeof id === 'string' && ha(b.elementi, id) ? b.elementi[id] : null;
   const vivo = (e) => !!e && !e.eliminato && !!gruppo(e) && !gruppo(e).eliminato;
   const tutti = Object.values(b.elementi).filter((e) => e && typeof e === 'object' && typeof e.id === 'string');
@@ -972,7 +1141,24 @@ export class Documento extends DurableObject {
   /* cancella tutto il contenuto del documento e chiude chi è collegato */
   async distruggi() {
     for (const ws of this.ctx.getWebSockets()) { try { ws.send(JSON.stringify({ t: 'dati', cosa: 'membri' })); ws.close(4403, 'documento eliminato'); } catch (e) { /* */ } }
-    this.b = null; await this.ctx.storage.deleteAll(); this.tabelle();
+    this.b = null; this.cest = undefined; await this.ctx.storage.deleteAll(); this.tabelle();
+  }
+  /* il documento è nel cestino? Lo dice il Worker: quando lo sposta o lo ripristina, a ogni connessione che apre, e a ogni ricontrollo.
+     Nel cestino il documento si legge ma non si modifica, nemmeno in tempo reale */
+  nelCestino() { if (this.cest === undefined) this.cest = this.meta('cestino') === '1'; return this.cest; }
+  segnaCestino(si) { if (this.nelCestino() !== !!si) { this.cest = !!si; this.metti('cestino', si ? 1 : 0); } }
+  /* dal Worker: il documento entra nel cestino o ne esce. Nel cestino non si legge più con i link: gli ospiti collegati vengono scollegati */
+  cestino(si, da, tab) { this.segnaCestino(si); if (si) this.ospitiFuori(null); this.diffondi({ t: 'dati', cosa: 'documenti', da }, tab); }
+  /* un passaggio del giro tra i documenti (vedi giro): fa la propria parte e affida il resto agli altri. Restituisce chi è rimasto senza consegna */
+  async giro(docId, cosa, resto) {
+    const [mio, altri] = await Promise.allSettled([this.compito(docId, cosa), giro(this.env, resto)]);
+    return (mio.status === 'rejected' ? [docId] : []).concat(altri.status === 'fulfilled' ? altri.value : resto.map((x) => x[0]));
+  }
+  async compito(docId, cosa) {
+    if (cosa.ses) this.sessioniChiuse(cosa.ses);
+    if (cosa.fuori) this.ospitiFuori(cosa.fuori);
+    if (cosa.ruoli) await this.ruoliCambiati(docId, cosa.tab);
+    if (cosa.via) await this.distruggi();
   }
 
   /* contenuti grandi a pezzi (una riga non può superare 2 MB) */
@@ -1012,9 +1198,16 @@ export class Documento extends DurableObject {
     let righe = TAB_Z.concat(['celle']).reduce((n, t) => n + Object.keys(b[t]).length, 0), scritte = 0;
     for (const op of ops) {
       if (!op || typeof op !== 'object') { rifiuta(op, 'Operazione non valida'); continue; }
-      const dati = op.dati && typeof op.dati === 'object' && !Array.isArray(op.dati) ? op.dati : null, tabOk = TAB_Z.includes(op.tab);
+      let dati = op.dati && typeof op.dati === 'object' && !Array.isArray(op.dati) ? op.dati : null; const tabOk = TAB_Z.includes(op.tab);
       const mio = op.tab === 'commenti' && ((op.t === 'crea' && dati && chiave(dati.id) && (!ha(b.commenti, dati.id) || b.commenti[dati.id].autore === chi)) || (op.t === 'agg' && chiave(op.id) && ha(b.commenti, op.id) && b.commenti[op.id].autore === chi));
       if (r === 'lettore' && !mio) { rifiuta(op, 'Ruolo Lettore: puoi solo commentare'); continue; }
+      /* commenti: li modifica solo il loro autore. Sul commento di un altro, Editor e Admin possono soltanto segnarlo risolto o riaprirlo,
+         e il solo Admin (titolare compreso) eliminarlo o ripristinarlo: ogni altro campo si scarta, e riscriverlo creandolo di nuovo non vale */
+      if (op.tab === 'commenti' && !mio && (op.t === 'crea' ? dati && chiave(dati.id) && ha(b.commenti, dati.id) : op.t === 'agg' && chiave(op.id) && ha(b.commenti, op.id))) {
+        const resta = {}; if (op.t === 'agg' && dati && typeof dati.risolto === 'boolean') resta.risolto = dati.risolto; if (op.t === 'agg' && dati && r === 'admin' && ha(dati, 'eliminato')) resta.eliminato = dati.eliminato;
+        if (!Object.keys(resta).length) { rifiuta(op, dati && ha(dati, 'eliminato') ? 'Puoi eliminare solo i tuoi commenti' : 'Puoi modificare solo i tuoi commenti'); continue; }
+        dati = resta;
+      }
       if (op.t === 'cella') {
         if (!chiave(op.el) || !chiave(op.col)) { rifiuta(op, 'Operazione non valida'); continue; }
         const k = op.el + '|' + op.col, cur = ha(b.celle, k) ? b.celle[k] : null;
@@ -1101,7 +1294,7 @@ export class Documento extends DurableObject {
     const v = this.sql.exec('SELECT id, il, da, nota, automatica FROM versioni WHERE id = ?', vid).toArray()[0]; if (!v) return null;
     return Object.assign(v, { automatica: !!v.automatica, stato: JSON.parse(this.leggi('v:' + vid, true) || 'null') });
   }
-  irisCommenti() { return this.sql.exec('SELECT v FROM commenti ORDER BY id').toArray().map((r) => JSON.parse(r.v)).filter((c) => !c.eliminato).sort((a, b) => String(a.il).localeCompare(String(b.il))); }
+  irisCommenti() { return this.sql.exec('SELECT v FROM commenti ORDER BY id').toArray().map((r) => JSON.parse(r.v)).filter((c) => !c.eliminato).sort((a, b) => stringa(a.il).localeCompare(stringa(b.il))); }
   irisCommenta(chi, oggetto, t, tab) {
     if (!t) return null;
     const c = { id: uid(), oggetto, testo: t, autore: chi, il: ora(), risolto: false };
@@ -1113,9 +1306,10 @@ export class Documento extends DurableObject {
   irisAggiornaCommento(chi, r, cid, dati, tab) {
     const riga = this.sql.exec('SELECT v FROM commenti WHERE id = ?', cid).toArray()[0]; if (!riga) return {};
     const c = JSON.parse(riga.v);
+    /* un commento lo modifica solo il suo autore. Sul commento di un altro, Editor e Admin possono soltanto segnarlo risolto o riaprirlo,
+       e il solo Admin (titolare compreso) eliminarlo o ripristinarlo; il Lettore tocca solo i propri */
     if (c.autore !== chi && r === 'lettore') return { errore: ['permesso', 'Puoi modificare solo i tuoi commenti'] };
-    if (dati.eliminato && c.autore !== chi && r !== 'admin') return { errore: ['permesso', 'Puoi eliminare solo i tuoi commenti'] };
-    /* campi modificabili: risolto ed eliminato per chi ne ha il ruolo, il testo solo per l'autore */
+    if (dati.eliminato !== undefined && c.autore !== chi && r !== 'admin') return { errore: ['permesso', 'Puoi eliminare solo i tuoi commenti'] };
     const n = Object.assign({}, c);
     if (typeof dati.risolto === 'boolean') n.risolto = dati.risolto;
     if (dati.eliminato !== undefined) n.eliminato = dati.eliminato ? ora() : null;
@@ -1127,13 +1321,14 @@ export class Documento extends DurableObject {
   /* tempo reale */
   async fetch(req) {
     const info = JSON.parse(req.headers.get('x-np') || '{}'), coppia = new WebSocketPair();
+    if (typeof info.cestino === 'boolean') this.segnaCestino(info.cestino);
     /* ospiti: al massimo 50 collegati per documento (le chiamate restano possibili). Chi non trova posto viene chiuso con il codice 4429
        al suo primo messaggio, il saluto: una connessione chiusa prima che il client abbia parlato gli resterebbe a metà. Fino ad allora
        non riceve nulla: i messaggi vanno solo alle connessioni con l'etichetta "dentro" */
     const pieno = !!info.ospite && this.ospiti() >= CFG.ospitiMax;
     this.ctx.acceptWebSocket(coppia[1], [pieno ? 'attesa' : 'dentro']); coppia[1].serializeAttachment(pieno ? { ospite: true, via: true, pieno: true } : info);
     if (pieno && this.ctx.getWebSockets('attesa').length > 20) coppia[1].close(4429, 'troppi ospiti');
-    else if (!pieno && (info.ses || info.scade)) this.ctx.waitUntil(this.registra(coppia[1], info));
+    else if (!pieno) this.ctx.waitUntil(this.registra(coppia[1], info));
     return new Response(null, { status: 101, webSocket: coppia[0], headers: { 'Sec-WebSocket-Protocol': info.ospite ? 'np-lettura' : 'np' } });
   }
   ospiti() { let n = 0; for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment() || {}; if (a.ospite && !a.via) n++; } return n; }
@@ -1141,23 +1336,57 @@ export class Documento extends DurableObject {
   ospitiFuori(lista) {
     for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment() || {}; if (a.ospite && (a.pieno ? !lista : !a.via && (!lista || lista.includes(a.link)))) { a.via = true; a.pieno = false; try { ws.serializeAttachment(a); ws.close(4403, 'lettura terminata'); } catch (e) { /* */ } } }
   }
+  /* la sveglia dell'oggetto suona al primo tra i termini fissi (sessione breve, link di lettura a scadenza) e il prossimo ricontrollo */
+  async punta(quando) { const s = await this.ctx.storage.getAlarm(); if (!s || s > quando) await this.ctx.storage.setAlarm(quando); }
   /* appena aperta, la connessione si annota per la sua sessione (così cade subito quando la sessione viene chiusa) e la sessione si
-     ricontrolla: se è stata chiusa mentre la connessione nasceva, cade ora. Per la sessione breve si punta la sveglia sulla scadenza */
+     ricontrolla: se è stata chiusa mentre la connessione nasceva, cade ora. Poi si punta la sveglia */
   async registra(ws, a) {
     try {
-      if (a.scade) { const sveglia = await this.ctx.storage.getAlarm(); if (!sveglia || sveglia > a.scade) await this.ctx.storage.setAlarm(a.scade); }
+      await this.punta(Math.min(a.scade || Infinity, Date.now() + (a.ogni || CFG.verificaMs)));
       if (a.ses) await this.rivalida(ws, a, true);
     } catch (e) { /* connessione già chiusa */ }
   }
-  /* le sessioni brevi e i link di lettura a scadenza hanno un termine fisso: quando arriva, le loro connessioni cadono da sole */
+  /* alla sveglia: cadono le connessioni arrivate al loro termine fisso, e chi è collegato si ricontrolla. Così anche una connessione che
+     ascolta soltanto, senza mai mandare nulla, non sopravvive più di qualche minuto alla sua sessione, al suo ruolo o al suo link */
   async alarm() {
-    const adesso = Date.now(); let prossima = 0;
-    for (const ws of this.ctx.getWebSockets()) {
-      const a = ws.deserializeAttachment() || {}; if (!a.scade) continue;
-      if (a.scade <= adesso) { try { ws.close(a.ospite ? 4403 : 4401, a.ospite ? 'link scaduto' : 'sessione scaduta'); } catch (e) { /* */ } }
-      else if (!prossima || a.scade < prossima) prossima = a.scade;
+    const adesso = Date.now(); let vive = [], prossima = 0;
+    for (const ws of this.ctx.getWebSockets('dentro')) {
+      const a = ws.deserializeAttachment() || {}; if (a.via) continue;
+      if (a.scade && a.scade <= adesso) { try { ws.close(a.ospite ? 4403 : 4401, a.ospite ? 'link scaduto' : 'sessione scaduta'); } catch (e) { /* */ } } else vive.push(ws);
     }
+    if (vive.some((ws) => { const a = ws.deserializeAttachment() || {}; return adesso - (a.visto || 0) >= (a.ogni || CFG.verificaMs) - 1000; })) vive = await this.ricontrolla(vive, adesso);
+    for (const ws of vive) { const a = ws.deserializeAttachment() || {}, t = Math.min(a.scade || Infinity, Math.max(adesso + 200, (a.visto || 0) + (a.ogni || CFG.verificaMs))); if (!prossima || t < prossima) prossima = t; }
     if (prossima) await this.ctx.storage.setAlarm(prossima);
+  }
+  /* ricontrolla tutte le connessioni con un solo gruppo di letture: le sessioni che valgono ancora, il documento (titolare, cestino, lettura
+     con il link), i ruoli, i link di lettura. Chiude chi non ha più titolo, aggiorna i ruoli cambiati e restituisce le connessioni rimaste */
+  async ricontrolla(vive, adesso) {
+    const DB = this.env.DB, dati = vive.map((ws) => ws.deserializeAttachment() || {}), doc = (dati.find((a) => a.doc) || {}).doc, elenco = (f) => JSON.stringify(Array.from(new Set(dati.map(f).filter(Boolean)))); let r;
+    try {
+      r = await DB.batch([
+        DB.prepare('SELECT token, utente FROM sessioni WHERE scade > ?1 AND token IN (SELECT value FROM json_each(?2))').bind(adesso, elenco((a) => a.ses)),
+        DB.prepare('SELECT proprietario, eliminato, lettura FROM documenti WHERE id = ?').bind(doc || ''), DB.prepare('SELECT utente, ruolo FROM membri WHERE documento = ?').bind(doc || ''),
+        DB.prepare('SELECT codice, tipo, lettura FROM inviti WHERE documento = ?1 AND (scadenza IS NULL OR scadenza > ?2) AND ((tipo = \'lettura\' AND codice IN (SELECT value FROM json_each(?3))) OR (tipo = \'email\' AND lettura IN (SELECT value FROM json_each(?4))))').bind(doc || '', new Date(adesso).toISOString(), elenco((a) => a.ospite && !a.lh && a.link), elenco((a) => a.ospite && a.lh))
+      ]);
+    } catch (e) {
+      /* database non raggiungibile: si riprova tra poco */
+      for (const ws of vive) { const b = ws.deserializeAttachment() || {}; b.visto = adesso - (b.ogni || CFG.verificaMs) + 30000; try { ws.serializeAttachment(b); } catch (x) { /* */ } }
+      return vive;
+    }
+    const sessioni = new Set(r[0].results.map((x) => x.token + '|' + x.utente)), d = r[1].results[0], ruoli = {}, link = new Set(r[3].results.map((x) => x.tipo === 'email' ? x.lettura : x.codice));
+    r[2].results.forEach((m) => { if (livello(m.ruolo) >= 0) ruoli[m.utente] = m.ruolo; }); if (d) { ruoli[d.proprietario] = 'admin'; this.segnaCestino(!!d.eliminato); }
+    return vive.filter((ws) => {
+      /* durante l'attesa del database la connessione può avere annotato altro: si parte da ciò che c'è ora */
+      const a = ws.deserializeAttachment() || {}; let codice = 0;
+      if (a.ospite) { if (!d || !d.lettura || d.eliminato || !link.has(a.lh || a.link)) codice = 4403; }
+      else if (a.ses && !sessioni.has(a.ses + '|' + a.uid)) codice = 4401;
+      else if (!ruoli[a.uid]) codice = 4403;
+      try {
+        if (codice) { if (a.ospite) { a.via = true; ws.serializeAttachment(a); } else if (codice === 4403) ws.send(JSON.stringify({ t: 'dati', cosa: 'membri' })); ws.close(codice, 'accesso terminato'); return false; }
+        if (!a.ospite) a.ruolo = ruoli[a.uid]; a.visto = adesso; ws.serializeAttachment(a);
+      } catch (e) { return false; }
+      return true;
+    });
   }
   /* chiude le connessioni aperte dalle sessioni appena chiuse (ne arriva l'impronta) */
   sessioniChiuse(lista) {
@@ -1207,6 +1436,15 @@ export class Documento extends DurableObject {
     } catch (e) { const b = ws.deserializeAttachment() || a; a.visto = b.visto = Date.now() - CFG.verificaMs + 30000; ws.serializeAttachment(b); /* database non raggiungibile: si riprova tra poco */ }
     return true;
   }
+  /* il saluto che chiede lo stato intero costa una lettura di tutta la lavagna: ogni connessione ne ha pochi ogni 10 secondi (l'ospite meno
+     del collaboratore). Oltre, la connessione si chiude con il codice 4408: il client si ricollega da solo e si riallinea, e chi insiste
+     incontra il freno al minuto delle aperture. Restituisce vero se lo stato si può mandare */
+  saluto(ws, a) {
+    const adesso = Date.now(); if (adesso - (a.s0 || 0) > CFG.salutiMs) { a.s0 = adesso; a.sn = 0; }
+    a.sn = (a.sn || 0) + 1; ws.serializeAttachment(a);
+    if (a.sn <= (a.ospite ? CFG.salutiOspite : CFG.salutiMembro)) return true;
+    try { ws.close(4408, 'troppe richieste dello stato'); } catch (e) { /* */ } return false;
+  }
   /* stato della lavagna: l'ultima copia compatta più gli aggiornamenti arrivati dopo (quelli grandi stanno a pezzi) */
   mandaStato(ws) {
     const copia = this.leggi('ysnap'); if (copia && copia.length) ws.send(cornice(0, copia));
@@ -1217,12 +1455,12 @@ export class Documento extends DurableObject {
   async webSocketMessage(ws, msg) {
     const a = ws.deserializeAttachment() || {};
     if (a.ospite) {
-      /* l'ospite riceve soltanto. Di ciò che manda valgono il saluto (per avere lo stato) e la richiesta delle presenze, non più di una ogni 5 secondi;
-         modifiche, presenza e cursore si scartano, e non prende mai un identificativo di presenza */
+      /* l'ospite riceve soltanto. Di ciò che manda valgono il saluto (per avere lo stato, poche volte: vedi saluto) e la richiesta delle presenze,
+         non più di una ogni 5 secondi; modifiche, presenza e cursore si scartano, e non prende mai un identificativo di presenza */
       if (a.pieno) { try { ws.close(4429, 'troppi ospiti'); } catch (e) { /* */ } return; }
       if (a.via || typeof msg !== 'string' || msg.length > 2000) return;
       let m; try { m = JSON.parse(msg); } catch (e) { return; }
-      if (m && m.t === 'ciao') { if (m.y) this.mandaStato(ws); else ws.send(JSON.stringify({ t: 'pronto', ora: Date.now(), ospiti: this.ospiti() })); }
+      if (m && m.t === 'ciao') { if (!m.y) ws.send(JSON.stringify({ t: 'pronto', ora: Date.now(), ospiti: this.ospiti() })); else if (this.saluto(ws, a)) this.mandaStato(ws); }
       else if (m && m.t === 'awq' && Date.now() - (a.q || 0) > 5000) { a.q = Date.now(); ws.serializeAttachment(a); this.diffondi({ t: 'awq' }, null, ws); }
       return;
     }
@@ -1237,7 +1475,7 @@ export class Documento extends DurableObject {
         const cid = Number.isSafeInteger(m.cid) && m.cid >= 0 ? m.cid : null;
         if (cid !== null && this.ctx.getWebSockets().some((x) => { const y = x !== ws && x.deserializeAttachment(); return y && y.cid === cid && y.uid !== a.uid; })) return no('Identificativo di presenza già in uso');
         a.cid = cid; ws.serializeAttachment(a);
-        if (m.y) this.mandaStato(ws); else ws.send(JSON.stringify({ t: 'pronto', ora: Date.now(), ospiti: this.ospiti() }));
+        if (!m.y) ws.send(JSON.stringify({ t: 'pronto', ora: Date.now(), ospiti: this.ospiti() })); else if (this.saluto(ws, a)) this.mandaStato(ws);
       }
       /* presenza: l'identità la mette il server; un nome che è un indirizzo email si accorcia alla parte prima della chiocciola. Porta anche quanti ospiti sono collegati */
       else if (m.t === 'pres') { m.tab = a.tab; if (m.u && typeof m.u === 'object') m.u = { id: a.uid, nome: testo(m.u.nome, 80).split('@')[0] || 'Utente' }; this.diffondi({ t: 'pres', doc: a.doc, tab: a.tab, u: m.u || undefined, via: m.via ? true : undefined, ts: typeof m.ts === 'number' ? m.ts : undefined, ospiti: this.ospiti() }, null, ws); }
@@ -1252,6 +1490,8 @@ export class Documento extends DurableObject {
       this.diffondi(pulita ? cornice(1, pulita) : msg, null, ws); return;
     }
     if (livello(a.ruolo) < livello('editor')) return no('Il tuo ruolo non consente di modificare la lavagna');
+    /* nel cestino la lavagna si legge ma non si modifica: né aggiornamenti né copie compatte, da connessioni nuove come da quelle già aperte */
+    if ((tipo === 0 || tipo === 2) && this.nelCestino()) return no('Il documento è nel cestino: ripristinalo per modificarlo');
     if (tipo === 0) {
       if (b.length < 3 || b.length > CFG.upMax) return no('Modifica troppo grande');
       if (this.sql.exec('SELECT COUNT(*) AS n FROM yup').one().n >= CFG.yupMax) return no('Troppe modifiche in attesa sul server: ricarica la pagina');
