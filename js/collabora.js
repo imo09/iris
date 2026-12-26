@@ -11,13 +11,14 @@
 
   /* ---- presenza difensiva: lo stato lo scrive ogni client, quindi quello degli altri si legge con sospetto. Tipi attesi, numeri finiti,
      testi accorciati, colori validi; ciò che non torna si scarta, e uno stato senza utente non esiste. Così un client difettoso
-     (o malevolo) non fa cadere la lavagna degli altri. */
+     (o malevolo) non fa cadere la lavagna degli altri. Un nome che è un indirizzo email si ferma alla chiocciola: l'email non si mostra mai.
+     Chi legge con un link (ospite) non ha uno stato: vede quelli degli altri e non compare. */
   I.REAZIONI = ['👍', '❤️', '😂', '🎉', '👏', '🤔'];
   const LIM = 1e7, num = (v) => typeof v === 'number' && isFinite(v) && Math.abs(v) <= LIM, txt = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
   const rett = (r) => (r && typeof r === 'object' && num(r.x) && num(r.y) && num(r.w) && num(r.h) && r.w > 0 && r.h > 0 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null);
   I.statoValido = (s) => {
     if (!s || typeof s !== 'object' || !s.utente || typeof s.utente !== 'object') return null;
-    const nome = txt(s.utente.nome, 40).replace(/\s+/g, ' ').trim(), o = { utente: { id: txt(s.utente.id, 100), nome: nome || 'Ospite', colore: I.colore(s.utente.colore, '#7D8C95') } };
+    const nome = txt(s.utente.nome, 40).split('@')[0].replace(/\s+/g, ' ').trim(), o = { utente: { id: txt(s.utente.id, 100), nome: nome || 'Utente', colore: I.colore(s.utente.colore, '#7D8C95') } };
     const c = s.cursore, v = rett(s.vista), sel = s.selezione, r = s.reazione, q = s.richiamo;
     if (c && typeof c === 'object' && num(c.x) && num(c.y)) o.cursore = { x: c.x, y: c.y };
     if (v) o.vista = v;
@@ -81,7 +82,7 @@
       UI.menu(e.currentTarget, voci, { destra: true });
     };
     return html`<span className="pres-lav">${ordine.slice(0, 5).map((x) => html`<button key=${x.k} className=${'pav-l' + (x.io ? ' io' : '')} style=${{ boxShadow: '0 0 0 2px var(--sup), 0 0 0 4px ' + x.s.utente.colore }} title=${x.io ? 'Tu - sta guardando' : nomeSt(x) + ' - sta guardando. Doppio clic per andare al suo cursore'} aria-label=${x.io ? 'Tu' : nomeSt(x)} data-pop="" onClick=${(e) => clic(e, x)} onDoubleClick=${() => { if (!x.io) { UI.chiudiPop(); a.vaiDa(x); } }}
-        dangerouslySetInnerHTML=${{ __html: UI.avatar(x.sim ? { id: x.k, nome: x.s.utente.nome } : N.Shell.profiloDi(x.s.utente.id), 28) }} />`)}${ordine.length > 5 ? html`<span className="chip">+${ordine.length - 5}</span>` : null}</span>`;
+        dangerouslySetInnerHTML=${{ __html: UI.avatar(x.sim ? { id: x.k, nome: x.s.utente.nome } : I.persona(x.s.utente.id, x.s.utente.nome), 28) }} />`)}${ordine.length > 5 ? html`<span className="chip">+${ordine.length - 5}</span>` : null}</span>`;
   };
 
   /* ---- timer condiviso (piano 210-214) ---- */

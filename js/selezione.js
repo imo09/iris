@@ -122,9 +122,10 @@
   I.ancoraTemp = (x, y) => { const a = document.createElement('div'); a.style.cssText = 'position:fixed;width:1px;height:1px;left:' + x + 'px;top:' + y + 'px'; document.body.appendChild(a); setTimeout(() => a.remove(), 50); return a; };
   I.vociMenu = (api, sulOggetto) => {
     if (!sulOggetto) return [api.haAppunti() && api.ed ? { testo: 'Incolla', ico: 'copy', fai: api.incolla } : null, { testo: 'Seleziona tutto', ico: 'check', fai: api.selezionaTutto }, { testo: 'Adatta allo schermo', ico: 'fit', fai: () => api.adatta(false) }].filter(Boolean);
-    const v = [{ testo: 'Copia', ico: 'copy', fai: api.copia }];
+    /* chi legge con un link non copia (vale come esportare) e non commenta: gli resta "Seleziona simili" */
+    const v = api.puoCopiare ? [{ testo: 'Copia', ico: 'copy', fai: api.copia }] : [];
     const simili = { testo: 'Seleziona simili', ico: 'check', fai: api.simili };
-    if (!api.ed) return v.concat([simili, { testo: 'Commenta', ico: 'chat', fai: api.commenta }]);
+    if (!api.ed) return v.concat([simili], api.puoCommentare ? [{ testo: 'Commenta', ico: 'chat', fai: api.commenta }] : []);
     v.push({ testo: 'Taglia', ico: 'trash', fai: api.taglia }, { testo: 'Incolla', ico: 'copy', fai: api.incolla, disab: !api.haAppunti() }, { testo: 'Duplica', ico: 'copy', fai: api.duplica }, '-', simili,
       api.inGruppo() ? { testo: 'Separa', ico: 'ungroup', fai: api.separa } : { testo: 'Raggruppa', ico: 'group', fai: api.raggruppa, disab: api.nSel() < 2 },
       { testo: api.tuttiBloccati() ? 'Sblocca' : 'Blocca', ico: api.tuttiBloccati() ? 'unlock' : 'lock', fai: api.bloccaSblocca },

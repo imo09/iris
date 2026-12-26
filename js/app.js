@@ -148,7 +148,7 @@
   }
 
   async function semina({ D, entraCome, membro }) {
-    /* le vecchie lavagne di esempio 0.4 vanno nel cestino del loro proprietario, non si cancellano */
+    /* le vecchie lavagne di esempio 0.4 vanno nel cestino del loro titolare, non si cancellano */
     await D._mutaTab('documenti', (t) => { ['i-nomi', 'i-retro'].forEach((k) => { if (t[k] && !t[k].eliminato) t[k].eliminato = U.ora(); }); });
     entraCome('p-simo');
     const nomi = await D.documenti.crea('iris', 'Nomi per la nuova app', 'i5-nomi'), retro = await D.documenti.crea('iris', 'Retrospettiva di ottobre', 'i5-retro'), work = await D.documenti.crea('iris', 'Workshop di prodotto', 'i5-workshop'), vet = await D.documenti.crea('iris', 'Vetrina di iris', 'i5-vetrina');
