@@ -264,6 +264,131 @@ const seme = Date.now().toString(36);
     const r = await a.evaluate(async (x) => (await fetch(x.api + '/rpc', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + x.t }, body: JSON.stringify({ f: 'documenti.elenca', a: ['iris'] }) })).status, { api: API, t }); uguali(r, 401, 'sessione chiusa sul server');
   });
 
+  /* ---- accesso con la password, dispositivi, lasciapassare, ruoli, inviti, lettura con il link, master ---- */
+  const PW = 'Tre parole a caso', PW2 = 'un\'altra password, più lunga', sem2 = seme + 'n', et = 'tina-' + sem2 + '@esempio.it', ei = 'ivo-' + sem2 + '@esempio.it', ZENO = process.env.ZENO_DIR || path.resolve('..', 'zeno'), SITO_Z = 'http://localhost:8124';
+  /* un contesto che serve le due app su due origini (iris su 8123, zeno su 8124), per passare dall'una all'altra */
+  const contestoDue = async () => {
+    const ctx = await b.newContext({ viewport: { width: 1360, height: 860 } }), ip = '10.7.' + Math.floor(Math.random() * 250) + '.' + (++ipN), radici = { [SITO]: path.resolve('.'), [SITO_Z]: ZENO };
+    await ctx.addInitScript(([api, i, z]) => { try { localStorage.setItem('np:api', api); localStorage.setItem('np:app:iris', i); localStorage.setItem('np:app:zeno', z); } catch (e) { /* */ } }, [API, SITO, SITO_Z]);
+    await ctx.route('**/*', (r) => {
+      const u = new URL(r.request().url()); if (u.origin === API) return r.continue({ headers: Object.assign({}, r.request().headers(), { 'cf-connecting-ip': ip }) });
+      const radice = radici[u.origin]; if (!radice) return r.abort(); let f = path.join(radice, decodeURIComponent(u.pathname)); if (u.pathname === '/') f = path.join(radice, 'index.html');
+      if (!f.startsWith(radice) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return r.fulfill({ status: 404, body: '' });
+      if (f === path.join(radice, 'index.html')) return r.fulfill({ status: 200, contentType: TIPI.html, body: fs.readFileSync(f, 'utf8').split(new URL(API_PAGINA).host).join(new URL(API).host) });
+      r.fulfill({ status: 200, contentType: TIPI[f.split('.').pop()] || 'application/octet-stream', body: fs.readFileSync(f) });
+    });
+    return ctx;
+  };
+  /* accesso con il codice fino in fondo: nome se il conto è nuovo, poi il passo "Imposta una password" (impostata se opz.password, altrimenti rimandata) */
+  const colCodice = async (p, email, opz) => {
+    opz = opz || {}; if (!opz.qui) await p.goto((opz.sito || SITO) + '/'); await p.waitForSelector('.acard'); await p.fill('[name=email]', email);
+    const [risp] = await Promise.all([p.waitForResponse((r) => r.url() === API + '/rpc' && (r.request().postData() || '').includes('accesso.inviaCodice')), p.getByRole('button', { name: 'Ricevi il codice' }).click()]);
+    await p.waitForSelector('[name=c]'); await p.fill('[name=c]', (await risp.json()).r.codiceProva); await p.waitForSelector('.modale input, .acard [data-dopo], .guscio', { timeout: 10000 });
+    if (await p.locator('.modale input').count()) { await p.fill('.modale input', opz.nome || 'Persona'); await p.getByRole('button', { name: 'Salva' }).click(); await p.waitForSelector('.acard [data-dopo], .guscio', { timeout: 10000 }); }
+    if (await p.locator('.acard [data-dopo]').count()) { if (opz.password) { await p.fill('.acard [name=nuova]', opz.password); await p.fill('.acard [name=conferma]', opz.password); await p.locator('.acard [data-ok]').click(); } else await p.getByRole('button', { name: 'Più tardi' }).click(); }
+    await p.waitForSelector('.guscio', { timeout: 10000 });
+  };
+  const conPassword = async (p, email, pw) => { await p.fill('[name=email]', email); await p.fill('[name=password]', pw); await p.getByRole('button', { name: 'Accedi' }).click(); };
+  const errAccesso = (p) => attendi(async () => (await p.locator('.acard .aerr').count()) === 1 && await p.getByRole('button', { name: 'Accedi' }).isEnabled(), 'risposta all\'accesso', 10000).then(() => p.locator('.aerr').innerText());
+  const esciDa = async (p) => { await p.locator('.me').click(); await p.locator('.pop .menu button', { hasText: /^Esci$/ }).click(); await p.waitForSelector('.acard'); };
+  const avviso = (p, t) => p.locator('#toasts .toast', { hasText: t }).first().waitFor({ timeout: 10000 });
+  const gettone = (p) => p.evaluate(() => (localStorage.getItem('np:token') ? 'dispositivo' : '') + (sessionStorage.getItem('np:token') ? 'scheda' : ''));
+  const chiama = (p, f, ...a) => p.evaluate(([x, y]) => x.split('.').reduce((o, k) => o[k], N.D)(...y).then((r) => ({ r }), (e) => ({ errore: e.codice, attesa: e.attesa || 0, messaggio: e.message })), [f, a]);
+  const profilo = async (p, sezione) => { await p.evaluate((x) => N.Shell.profilo(x), sezione); await p.waitForSelector('.modale [data-s=' + sezione + '][open]'); };
+  const chiudi = async (p) => { for (let i = 0; i < 4 && await p.locator('.mfondo').count(); i++) { await p.keyboard.press('Escape'); await p.waitForTimeout(80); } };
+  const ct = await contesto('t'), t = await pagina(ct);
+
+  console.log('Accesso con la password, sessioni, dispositivi');
+  await prova('dopo il codice e il nome viene il passo "Imposta una password"; poi si entra con email e password', async () => {
+    await colCodice(t, et, { nome: 'Tina', password: PW }); uguali(await t.evaluate(() => N.Shell.utente.haPassword + ',' + N.Shell.utente.nome), 'true,Tina', 'password impostata nel passo'); uguali(await t.locator('.me.punto').count(), 0, 'nessun promemoria');
+    await esciDa(t); uguali(await t.inputValue('[name=email]'), et, 'ultima email ricordata'); await conPassword(t, et, 'non è questa'); uguali(await errAccesso(t), 'Email o password non corretti', 'errore unico');
+    await conPassword(t, 'nessuno-' + sem2 + '@esempio.it', PW); uguali(await errAccesso(t), 'Email o password non corretti', 'stesso errore per un conto che non c\'è'); await conPassword(t, et, PW); await t.waitForSelector('.guscio'); uguali(await gettone(t), 'dispositivo', '"Resta collegato" acceso: sessione sul dispositivo');
+  });
+  await prova('"Resta collegato" spento: sessione breve nella scheda, passata alle schede nuove; alla scadenza l\'app torna all\'accesso', async () => {
+    await esciDa(t); await t.getByLabel('Resta collegato').uncheck(); await conPassword(t, et, PW); await t.waitForSelector('.guscio'); uguali(await gettone(t), 'scheda', 'sessione solo nella scheda');
+    uguali((await chiama(t, 'accesso.sessioni')).r.filter((x) => x.questa).map((x) => x.app + ':' + x.persistente).join(), 'iris:false', 'il server la conosce come breve');
+    const t2 = await pagina(ct); await t2.goto(SITO + '/'); await t2.waitForSelector('.guscio'); uguali(await t2.evaluate(() => sessionStorage.getItem('np:token')), await t.evaluate(() => sessionStorage.getItem('np:token')), 'la scheda nuova riceve la stessa sessione'); await t2.close();
+    /* una sessione breve di pochi istanti (solo con il server di prova): scaduta, la prima chiamata riporta all'accesso */
+    const k = await t.evaluate(([e, p]) => N.D.accesso.chiave(e, p), [et, PW]); await t.evaluate(() => N.D.accesso.esci()); uguali((await chiama(t, 'accesso.entra', et, k, { provaMs: 1200 })).errore, undefined, 'sessione di prova aperta'); uguali(await gettone(t), 'scheda', 'breve');
+    await t.waitForTimeout(1800); uguali((await chiama(t, 'documenti.elenca', 'iris')).errore, 'accesso', 'scaduta'); await avviso(t, 'Sessione scaduta'); await t.waitForSelector('.acard'); uguali(await gettone(t), '', 'gettone tolto');
+  });
+  await prova('dispositivi collegati: elenco dal server, "Scollega" ed "Esci dagli altri" fanno cadere le altre sessioni', async () => {
+    await t.getByLabel('Resta collegato').check(); await conPassword(t, et, PW); await t.waitForSelector('.guscio');
+    const c2 = await contesto('t2'), u = await pagina(c2); await u.goto(SITO + '/'); await u.waitForSelector('.acard'); await conPassword(u, et, PW); await u.waitForSelector('.guscio');
+    await profilo(t, 'dispositivi'); await attendi(async () => (await t.locator('#disp .prow').count()) >= 2, 'almeno due dispositivi'); const prima = (await t.locator('#disp .prow').first().innerText()).replace(/\s+/g, ' '); vero(/su \w+ iris - ultimo uso .* questo dispositivo/.test(prima), 'questo dispositivo per primo: ' + prima);
+    const n0 = await t.locator('#disp .prow').count(); await t.locator('#disp [data-ses]').first().click(); await avviso(t, 'Scollegato:'); await attendi(async () => (await t.locator('#disp .prow').count()) === n0 - 1, 'uno in meno');
+    if (n0 > 2) { await t.locator('.modale [data-c=altri]').click(); await t.locator('.modale [data-si]').click(); await avviso(t, /dispositiv[oi] scollegat[oi]/); } await attendi(async () => (await t.locator('#disp .prow').count()) === 1, 'resta solo questo'); await chiudi(t);
+    uguali((await chiama(u, 'documenti.elenca', 'iris')).errore, 'accesso', 'l\'altra sessione non vale più'); await u.waitForSelector('.acard'); await c2.close();
+  });
+  await prova('password dal Profilo: serve quella attuale; cambiarla chiude le altre sessioni; quella vecchia non vale più', async () => {
+    const c2 = await contesto('t3'), u = await pagina(c2); await u.goto(SITO + '/'); await u.waitForSelector('.acard'); await conPassword(u, et, PW); await u.waitForSelector('.guscio');
+    await profilo(t, 'password'); await t.fill('.modale [name=attuale]', 'non è questa'); await t.fill('.modale [name=nuova]', PW2); await t.fill('.modale [name=conferma]', PW2); await t.locator('.modale [data-ok]').click(); await t.locator('.modale .aerr').waitFor({ timeout: 10000 }); uguali(await t.locator('.modale .aerr').innerText(), 'La password attuale non è corretta', 'attuale errata');
+    await t.fill('.modale [name=attuale]', PW); await t.locator('.modale [data-ok]').click(); await avviso(t, 'Password cambiata'); await chiudi(t); uguali((await chiama(u, 'documenti.elenca', 'iris')).errore, 'accesso', 'l\'altro dispositivo è fuori'); await u.waitForSelector('.acard');
+    await conPassword(u, et, PW); uguali(await errAccesso(u), 'Email o password non corretti', 'la vecchia non vale'); await conPassword(u, et, PW2); await u.waitForSelector('.guscio'); await c2.close();
+  });
+  await prova('al quinto errore la password è bloccata 15 minuti; con il codice si entra lo stesso, e per 10 minuti la password si cambia senza quella attuale', async () => {
+    const c2 = await contesto('t4'), u = await pagina(c2); await u.goto(SITO + '/'); await u.waitForSelector('.acard'); const esiti = [];
+    for (let i = 0; i < 5; i++) { const r = await chiama(u, 'accesso.entra', et, 'ab'.repeat(32), true); esiti.push(r.errore + (r.attesa ? ' ' + (r.attesa > 800 && r.attesa <= 900) : '')); } uguali(esiti.join(), 'credenziali,credenziali,credenziali,credenziali,attesa true', 'blocco al quinto errore');
+    await conPassword(u, et, PW2); vero(/^Troppi tentativi: la password resta bloccata per 15 minuti\. Intanto puoi entrare con un codice via email\.$/.test(await errAccesso(u)), 'messaggio del blocco, anche con la password giusta');
+    await colCodice(u, et, { qui: true }); uguali(await u.evaluate(() => N.Shell.utente.email), et, 'dentro con il codice'); await profilo(u, 'password'); uguali(await u.locator('.modale [name=attuale]').count(), 0, 'dopo il codice non serve quella attuale');
+    await u.fill('.modale [name=nuova]', PW); await u.fill('.modale [name=conferma]', PW); await u.locator('.modale [data-ok]').click(); await avviso(u, 'Password cambiata'); await c2.close();
+    /* reimpostarla toglie il blocco */
+    uguali((await chiama(t, 'documenti.elenca', 'iris')).errore, 'accesso', 'il cambio ha chiuso anche questa sessione'); await t.waitForSelector('.acard'); await conPassword(t, et, PW); await t.waitForSelector('.guscio');
+  });
+
+  console.log('Da un\'app all\'altra');
+  const haZeno = fs.existsSync(path.join(ZENO, 'index.html')); if (!haZeno) console.log('  (zeno non trovato in ' + ZENO + ': indicalo con ZENO_DIR per le prove del passaggio tra le app)');
+  if (haZeno) {
+    const cd = await contestoDue(), d = await pagina(cd); let tokIris = null;
+    await prova('selettore: da iris a zeno con il lasciapassare (stessa persona, stessa durata) e ritorno, dove resta la sessione che c\'era', async () => {
+      await d.goto(SITO + '/'); await d.waitForSelector('.acard'); await conPassword(d, et, PW); await d.waitForSelector('.guscio'); tokIris = await d.evaluate(() => localStorage.getItem('np:token'));
+      await d.locator('#selapp a', { hasText: 'zeno' }).click(); await d.waitForURL(SITO_Z + '/#/'); await d.waitForSelector('.guscio', { timeout: 15000 }); uguali(await d.evaluate(() => N.Shell.cfg.app + ' ' + N.Shell.utente.email + ' ' + location.hash), 'zeno ' + et + ' #/', 'dentro zeno, con l\'indirizzo pulito'); uguali(await gettone(d), 'dispositivo', 'persistente come la sessione di partenza');
+      uguali((await chiama(d, 'accesso.sessioni')).r.filter((x) => x.questa).map((x) => x.app).join(), 'zeno', 'la sessione nuova è di zeno'); const n1 = (await chiama(d, 'accesso.sessioni')).r.length;
+      await d.locator('#selapp a', { hasText: 'iris' }).click(); await d.waitForURL(SITO + '/#/'); await d.waitForSelector('.guscio', { timeout: 15000 }); uguali(await d.evaluate(() => localStorage.getItem('np:token')), tokIris, 'in iris resta la sessione di prima'); await attendi(async () => (await chiama(d, 'accesso.sessioni')).r.length === n1, 'nessuna sessione in più sul server');
+    });
+    await prova('lasciapassare di un\'altra persona: nell\'app di arrivo si chiede conferma prima di sostituire chi c\'è', async () => {
+      await esciDa(d); await colCodice(d, ei, { qui: true, nome: 'Ivo' }); await d.locator('#selapp a', { hasText: 'zeno' }).click(); await d.waitForURL(SITO_Z + '/#/'); await d.waitForSelector('.modale [data-si]', { timeout: 15000 });
+      const x = (await d.locator('.modale').innerText()).replace(/\s+/g, ' '); vero(x.includes('Sei collegato come Tina (' + et + ')') && x.includes('è di Ivo (' + ei + ')'), 'domanda: ' + x); await d.locator('.modale [data-x]', { hasText: 'Annulla' }).click(); await d.waitForTimeout(600); uguali(await d.evaluate(() => N.Shell.utente.email), et, 'senza conferma resta chi c\'era');
+      await d.goto(SITO + '/'); await d.waitForSelector('.guscio'); await d.locator('#selapp a', { hasText: 'zeno' }).click(); await d.waitForURL(SITO_Z + '/#/'); await d.locator('.modale [data-si]').click(); await attendi(() => d.evaluate((e) => !!N.Shell.utente && N.Shell.utente.email === e, ei), 'con la conferma entra l\'altra persona', 10000); await cd.close();
+    });
+  }
+
+  console.log('Ruoli, inviti, lettura con il link, gestione della piattaforma');
+  const daOspite = [], paginaOspite = async (ctx) => { const p = await ctx.newPage(); p.on('pageerror', (e) => daOspite.push('PAGEERR ' + e.message + ' ' + (e.stack || '').split('\n')[1])); return p; };
+  let docR = null, tokenInv = null; const eo = 'olga-' + sem2 + '@esempio.it';
+  await prova('il titolare invita per email: Condividi mostra l\'invito in attesa con chi lo ha mandato e "Invia di nuovo" spento; il registro lo annota', async () => {
+    await t.evaluate(() => N.Shell.nuovo({ titolo: 'Lavagna con invito' })); await t.waitForSelector('.lav', { timeout: 15000 }); docR = await t.evaluate(() => N.Shell.doc.id); uguali(await t.evaluate(() => N.Shell.doc.ruolo + ',' + N.Shell.doc.titolare + ',' + N.Shell.doc.lettura), 'admin,true,true', 'titolare, lettura accesa');
+    await t.locator('#top [data-c=condividi]').click(); await t.waitForSelector('.modale #cmem .prow'); vero(/Tina \(tu\).*Admin\s*titolare/.test((await t.locator('#cmem .prow').first().innerText()).replace(/\s+/g, ' ')), 'titolare con il contrassegno');
+    await t.fill('#cinv [name=email]', eo); const [risp] = await Promise.all([t.waitForResponse((r) => r.url() === API + '/rpc' && (r.request().postData() || '').includes('condivisione.invita')), t.locator('#cinv button').click()]); tokenInv = (await risp.json()).r.invitoProva.token;
+    await avviso(t, 'Invito inviato a ' + eo); await t.waitForSelector('#catt .prow'); const riga = (await t.locator('#catt .prow').innerText()).replace(/\s+/g, ' '); vero(riga.includes(eo) && /invitato da te - email del/.test(riga) && /Si può inviare di nuovo dal/.test(riga), 'invito in attesa: ' + riga); uguali(await t.locator('#catt [data-rinvia]').isDisabled(), true, '"Invia di nuovo" spento');
+    await t.locator('.sezione[data-s=registro] > summary > span').click(); await t.waitForFunction(() => { const e = document.querySelector('#creg'); return e && e.children.length && !/Un momento/.test(e.textContent); }); vero(/Tina Invito a .* come Editor/.test((await t.locator('#creg').innerText()).replace(/\s+/g, ' ')), 'registro'); await chiudi(t);
+  });
+  await prova('il link dell\'invito fa leggere senza conto; "Accedi per modificare" manda il codice all\'indirizzo invitato, poi nome, passo della password e documento', async () => {
+    const co = await contesto('o'), o = await paginaOspite(co); await o.goto(SITO + '/#/invito/' + tokenInv); await o.waitForSelector('header.top.osp', { timeout: 15000 });
+    uguali(await o.evaluate(() => [!!N.Shell.utente, N.Shell.doc.ruolo, N.Shell.permessi().modifica, localStorage.getItem('np:token'), sessionStorage.getItem('np:token')].join()), 'false,ospite,false,,', 'ospite, senza sessione'); uguali((await chiama(o, 'documenti.elenca', 'iris')).errore, 'accesso', 'solo il suo documento'); uguali(await o.evaluate(() => !!N.Shell.ospite), true, 'un rifiuto a una chiamata d\'ospite non lo butta fuori');
+    await o.getByRole('button', { name: 'Accedi per modificare' }).click(); await o.waitForSelector('.modale [data-ok]'); vero(/o\*\*\*@esempio\.it/.test(await o.locator('.modale').innerText()), 'indirizzo mascherato');
+    const [risp] = await Promise.all([o.waitForResponse((r) => r.url() === API + '/rpc' && (r.request().postData() || '').includes('invito.codice')), o.locator('.modale [data-ok]').click()]); await o.waitForSelector('.modale [name=c]'); await o.fill('.modale [name=c]', (await risp.json()).r.codiceProva);
+    await o.waitForSelector('.modale input:not([name=c])', { timeout: 10000 }); await o.fill('.modale input', 'Olga'); await o.getByRole('button', { name: 'Salva' }).click(); await o.waitForSelector('.acard .apasso'); await o.getByRole('button', { name: 'Più tardi' }).click();
+    await attendi(() => o.evaluate((x) => location.hash === '#/d/' + x && !!N.Shell.doc && N.Shell.doc.ruolo === 'editor' && !N.Shell.ospite, docR), 'dentro il documento come Editor', 15000); uguali(await o.evaluate(() => N.Shell.utente.email), eo, 'con l\'indirizzo invitato'); await co.close();
+  });
+  await prova('link di lettura: ospite senza conto; revocato il link, chi legge vede una schermata chiara', async () => {
+    const codice = (await chiama(t, 'condivisione.linkLettura', docR, 0)).r.codice, co = await contesto('l'), o = await paginaOspite(co); await o.goto(SITO + '/#/leggi/' + codice); await o.waitForSelector('header.top.osp', { timeout: 15000 }); uguali(await o.evaluate(() => N.Shell.doc.ruolo + ',' + N.Shell.doc.id), 'ospite,' + docR, 'il documento del codice');
+    await o.reload(); await o.waitForSelector('header.top.osp', { timeout: 15000 }); await chiama(t, 'condivisione.revocaLink', codice); await o.waitForSelector('.acard .apasso', { timeout: 15000 }); vero(/Questo link non vale più/.test(await o.locator('.acard').innerText()), 'schermata'); await co.close();
+  });
+  await prova('cessione: il titolare cede a un Editor, resta Admin e non elimina più per sempre', async () => {
+    const olga = (await chiama(t, 'condivisione.membri', docR)).r.find((m) => m.email === eo); vero(olga && olga.ruolo === 'editor', 'Olga è Editor'); await t.locator('#top [data-c=condividi]').click(); await t.waitForSelector('.modale #cmem .prow'); await t.locator('.sezione[data-s=cedi] > summary > span').click(); await t.locator('#ccedi button').click();
+    vero(/Cedere il documento a Olga\?/.test(await t.locator('.modale', { has: t.locator('[data-si]') }).innerText()), 'conferma'); await t.locator('.modale [data-si]').click(); await avviso(t, 'Documento ceduto a Olga'); await t.waitForSelector('.lav', { timeout: 15000 }); await attendi(() => t.evaluate(() => !!N.Shell.doc && N.Shell.doc.ruolo === 'admin' && N.Shell.doc.titolare === false), 'resta Admin, non più titolare');
+    await chiama(t, 'documenti.elimina', docR); uguali((await chiama(t, 'documenti.distruggi', docR)).errore, 'permesso', 'solo il titolare elimina per sempre'); await chiama(t, 'documenti.ripristina', docR);
+  });
+  await prova('Gestione piattaforma con il master di prova: ricerca, persone e ruoli, "Aggiungimi" che resta a registro', async () => {
+    const cm = await contesto('m'), m = await pagina(cm); await colCodice(m, 'master@esempio.it', { nome: 'Gestore' }); uguali(await m.evaluate(() => N.Shell.utente.master), true, 'profilo del master'); await m.locator('.me').click(); await m.locator('.pop .menu button', { hasText: 'Gestione piattaforma' }).click(); await m.waitForSelector('.gest #gcerca');
+    await m.fill('#gcerca [name=q]', eo); await m.locator('#gcerca button').click(); await attendi(async () => (await m.locator('#glist .grow').count()) === 1, 'ricerca per email del titolare', 10000); vero(/Lavagna con invito iris - titolare Olga/.test((await m.locator('#glist .grow').innerText()).replace(/\s+/g, ' ')), 'dati di gestione'); uguali((await chiama(m, 'documenti.apri', docR)).errore, 'permesso', 'il contenuto non si apre');
+    await m.locator('#glist [data-g]').click(); await m.locator('.pop .menu button', { hasText: 'Persone e ruoli' }).click(); await m.waitForSelector('.modale #cmem .prow'); vero((await m.locator('#cmem').innerText()).includes(et), 'vede le email'); await chiudi(m);
+    await m.locator('#glist [data-g]').click(); await m.locator('.pop .menu button', { hasText: 'Aggiungimi al documento' }).click(); await m.locator('.modale [data-si]').click(); await avviso(m, 'Sei tra i collaboratori'); uguali((await chiama(m, 'documenti.apri', docR)).r.ruolo, 'lettore', 'ora si apre, come Lettore');
+    vero((await chiama(t, 'condivisione.registro', docR)).r.some((x) => x.master && x.azione === 'entra'), 'l\'aggiunta è nel registro, visibile agli Admin'); await chiama(m, 'condivisione.esci', docR); await cm.close();
+  });
+  await prova('pagine di chi legge con un link: nessun errore che venga dal nucleo', async () => { const miei = daOspite.filter((e) => /nucleo\//.test(e)); vero(!miei.length, miei.slice(0, 3).join(' | ')); if (daOspite.length) console.log('       (errori delle viste dell\'app per l\'ospite, attesi finché le app non lo conoscono: ' + daOspite.length + ')'); await ct.close(); });
+
   await b.close();
   if (errori.length) console.log('\nErrori in console:\n  ' + Array.from(new Set(errori)).slice(0, 12).join('\n  '));
   console.log('\n' + (n - falliti.length) + ' prove passate su ' + n + (errori.length ? ', ' + errori.length + ' errori in console' : ''));
