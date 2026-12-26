@@ -495,7 +495,7 @@
        esistono ma non i codici (`codice: null`): con un codice leggerebbe, o entrerebbe, senza essersi aggiunto */
     async links(docId) {
       const g = await gestione(docId, 'admin'), pr = await tab('profili'), cieco = g.master && !g.r;
-      return Object.values(await tab('inviti')).filter((i) => i.documento === docId && (i.tipo === 'link' || i.tipo === 'lettura')).map((i) => ({ id: i.id || null, codice: cieco ? null : i.codice, tipo: i.tipo, documento: docId, ruolo: i.ruolo || null, creato: i.creato, scadenza: i.scadenza || null, usato: i.usato || null, da: i.da ? { utente: i.da, nome: nomeDi(pr[i.da]) } : null }));
+      return Object.values(await tab('inviti')).filter((i) => i.documento === docId && (i.tipo === 'link' || i.tipo === 'lettura')).map((i) => ({ id: i.id || null, codice: cieco ? null : i.codice, tipo: i.tipo, documento: docId, ruolo: i.tipo === 'lettura' ? 'ospite' : i.ruolo || null, creato: i.creato, scadenza: i.scadenza || null, usato: i.usato || null, da: i.da ? { utente: i.da, nome: nomeDi(pr[i.da]) } : null }));
     },
     /* con il documento come secondo argomento il primo può essere l'identificativo pubblico (o il codice) di un link di quel documento */
     async revocaLink(quale, docId) {
@@ -584,8 +584,16 @@
       await KV.muta('z:' + id, (b) => {
         b = Object.assign(vuotaZ(), b); const ora = U.ora();
         ops.forEach((op) => {
-          const soloCommento = op.tab === 'commenti' && (op.t === 'crea' || (op.t === 'agg' && b.commenti[op.id] && b.commenti[op.id].autore === u.id));
-          if (r === 'lettore' && !soloCommento) { esito.rifiutate.push({ op, motivo: 'Ruolo Lettore: puoi solo commentare' }); return; }
+          const dati0 = op.dati && typeof op.dati === 'object' ? op.dati : null, ha = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+          const mio = op.tab === 'commenti' && ((op.t === 'crea' && dati0 && (!ha(b.commenti, dati0.id) || b.commenti[dati0.id].autore === u.id)) || (op.t === 'agg' && ha(b.commenti, op.id) && b.commenti[op.id].autore === u.id));
+          if (r === 'lettore' && !mio) { esito.rifiutate.push({ op, motivo: 'Ruolo Lettore: puoi solo commentare' }); return; }
+          /* commenti, come sul server: li modifica solo l'autore. Sul commento di un altro, Editor e Admin possono soltanto segnarlo risolto o
+             riaprirlo, e il solo Admin eliminarlo o ripristinarlo: ogni altro campo si scarta, e riscriverlo creandolo di nuovo non vale */
+          if (op.tab === 'commenti' && !mio && (op.t === 'crea' ? dati0 && ha(b.commenti, dati0.id) : op.t === 'agg' && ha(b.commenti, op.id))) {
+            const resta = {}; if (op.t === 'agg' && dati0 && typeof dati0.risolto === 'boolean') resta.risolto = dati0.risolto; if (op.t === 'agg' && dati0 && r === 'admin' && ha(dati0, 'eliminato')) resta.eliminato = dati0.eliminato;
+            if (!Object.keys(resta).length) { esito.rifiutate.push({ op, motivo: dati0 && ha(dati0, 'eliminato') ? 'Puoi eliminare solo i tuoi commenti' : 'Puoi modificare solo i tuoi commenti' }); return; }
+            op = Object.assign({}, op, { dati: resta });
+          }
           if (op.t === 'cella') {
             const k = op.el + '|' + op.col, cur = b.celle[k];
             if (cur && !op.forza && (cur.ver || 0) !== (op.base || 0) && JSON.stringify(cur.v) !== JSON.stringify(op.v)) { esito.conflitti.push({ op, attuale: cur }); return; }
@@ -593,11 +601,11 @@
             b.celle[k] = nuova; esito.celle[k] = nuova;
             b.storico.push({ id: U.uid(), el: op.el, col: op.col, prima: cur ? cur.v : null, dopo: op.v, da: u.id, il: ora });
           } else if (op.t === 'crea' && TAB_Z.includes(op.tab)) {
-            b[op.tab][op.dati.id] = Object.assign({}, op.dati, { creato: op.dati.creato || ora, da: u.id });
+            const era = b[op.tab][op.dati.id]; b[op.tab][op.dati.id] = Object.assign({}, op.dati, { creato: op.dati.creato || ora, da: u.id }, op.tab === 'commenti' ? { autore: era ? era.autore : u.id } : null);
           } else if (op.t === 'agg' && TAB_Z.includes(op.tab) && b[op.tab][op.id]) {
             const prima = b[op.tab][op.id];
             if (op.tab === 'elementi' && op.dati.nome !== undefined && op.dati.nome !== prima.nome) b.storico.push({ id: U.uid(), el: op.id, col: 'nome', prima: prima.nome, dopo: op.dati.nome, da: u.id, il: ora });
-            b[op.tab][op.id] = Object.assign({}, prima, op.dati);
+            b[op.tab][op.id] = Object.assign({}, prima, op.dati, op.tab === 'commenti' ? { autore: prima.autore } : null);
           }
         });
         const limite = new Date(Date.now() - 90 * 86400000).toISOString();
@@ -666,8 +674,11 @@
       await KV.muta('ic:' + id, (t) => { t = t || {}; t[c.id] = c; return t; }); avvisa('iris-commenti', { doc: id }); return c;
     },
     async aggiornaCommento(id, cid, dati) {
-      const { u, r } = await serve(id, 'lettore');
-      await KV.muta('ic:' + id, (t) => { t = t || {}; const c = t[cid]; if (!c) return t; if (c.autore !== u.id && r === 'lettore') throw errore('permesso', 'Puoi modificare solo i tuoi commenti'); if (dati.eliminato && c.autore !== u.id && r !== 'admin') throw errore('permesso', 'Puoi eliminare solo i tuoi commenti'); t[cid] = Object.assign({}, c, dati); return t; });
+      const { u, r } = await serve(id, 'lettore'); dati = dati && typeof dati === 'object' ? dati : {};
+      await KV.muta('ic:' + id, (t) => { t = t || {}; const c = t[cid]; if (!c) return t; if (c.autore !== u.id && r === 'lettore') throw errore('permesso', 'Puoi modificare solo i tuoi commenti'); if (dati.eliminato !== undefined && c.autore !== u.id && r !== 'admin') throw errore('permesso', 'Puoi eliminare solo i tuoi commenti');
+        /* come sul server: sul commento di un altro passano solo "risolto" (Editor e Admin) ed "eliminato" (Admin); il testo lo cambia l'autore */
+        const n = Object.assign({}, c); if (typeof dati.risolto === 'boolean') n.risolto = dati.risolto; if (dati.eliminato !== undefined) n.eliminato = dati.eliminato ? U.ora() : null; if (c.autore === u.id && typeof dati.testo === 'string' && dati.testo.trim()) n.testo = dati.testo.trim().slice(0, 5000);
+        t[cid] = n; return t; });
       avvisa('iris-commenti', { doc: id });
     }
   };
