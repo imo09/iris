@@ -201,7 +201,7 @@
       if (!CHIAVE_OK.test(String(chiave || ''))) throw errore('password', 'Password non valida');
       const r0 = (await tab('password'))[u.email], ses = (await tab('sessioni'))[s.g];
       const recente = !!(ses && ses.daCodice && ora - ses.daCodice < c.senzaAttualeMin * 60000);
-      if (r0 && r0.impronta && !recente && (!CHIAVE_OK.test(String(attuale || '')) || await sha(r0.sale + attuale) !== r0.impronta)) throw errore('credenziali', attuale ? 'La password attuale non è corretta' : 'Serve la password attuale');
+      if (r0 && r0.impronta && !recente && (!CHIAVE_OK.test(String(attuale || '')) || await sha(r0.sale + attuale) !== r0.impronta)) throw errore('credenziali', attuale ? 'La password attuale non è corretta' : 'Scrivi la password attuale');
       const sale = U.codice(16), impronta = await sha(sale + chiave); let chiuse = 0;
       await mutaTab('password', (t) => { t[u.email] = { sale, impronta, errori: 0, blocco: 0, il: U.ora() }; });
       await mutaTab('profili', (t) => { if (t[u.id]) t[u.id].haPassword = true; });
@@ -233,14 +233,16 @@
       await mutaTab('lasciapassare', (t) => { Object.keys(t).forEach((k) => { if (t[k].scade < ora) delete t[k]; }); t[g] = { utente: u.id, app, persistente: !!ses.persistente, scade: ora + ((N.CONFIG || {}).lasciapassareSec || 30) * 1000 }; });
       return { gettone: g };
     },
-    /* apre una sessione nuova per la stessa persona, lunga quanto quella di partenza. Se qui si è già collegati come quella persona
-       resta la sessione che c'è; se c'era un'altra persona, la sua sessione si chiude */
-    async usaLasciapassare(gettone) {
+    /* apre una sessione nuova per la stessa persona, lunga quanto quella di partenza; il gettone si consuma al primo uso, anche se
+       rifiutato. Una sessione già aperta qui non si sostituisce mai in silenzio: se è della stessa persona resta quella; se è di
+       un'altra decide `conferma(nuovo, attuale)` (senza conferma resta chi c'era) */
+    async usaLasciapassare(gettone, conferma) {
       let r = null;
-      await mutaTab('lasciapassare', (t) => { const x = t[String(gettone)]; if (!x || x.app !== appQui()) return; delete t[String(gettone)]; if (x.scade >= Date.now()) r = x; });
+      await mutaTab('lasciapassare', (t) => { const x = t[String(gettone)]; if (!x) return; delete t[String(gettone)]; if (x.scade >= Date.now() && x.app === appQui()) r = x; });
       const p = r ? (await tab('profili'))[r.utente] : null;
       if (!p) throw errore('accesso', 'Il passaggio dall\'altra app non è più valido');
       const u = await io(); if (u && u.id === p.id) return u;
+      if (u && !(conferma && await conferma({ id: p.id, nome: p.nome, email: p.email, avatar: p.avatar }, u))) return u;
       if (u) await D.accesso.esci();
       return apriSessione(p, { resta: r.persistente, daCodice: false });
     },

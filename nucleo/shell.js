@@ -110,12 +110,16 @@
       return Shell.disegna();
     },
     /* arrivo dall'altra app con il lasciapassare: se vale si entra come la stessa persona; se non vale più (scaduto, già usato, chiesto
-       per un'altra app) resta ciò che c'era: la sessione di prima, oppure la schermata di accesso normale */
+       per un'altra app) resta ciò che c'era: la sessione di prima, oppure la schermata di accesso normale. Una sessione già aperta non
+       si sostituisce mai in silenzio: se il passaggio è di un'altra persona si chiede conferma, dicendo chi c'è e chi arriva */
     async passaggio(g) {
-      let p = null;
-      try { if (g) p = await D.accesso.usaLasciapassare(g); } catch (e) { if (e.codice === 'rete' && !Shell.utente) Shell.errAccesso = e.message; else if (!e.codice) console.error(e); }
-      if (p) return Shell.entrato(p);
-      if (!Shell.utente && !Shell.errAccesso) Shell.notaAccesso = 'Il passaggio dall\'altra app non è più valido: entra qui.';
+      const prima = Shell.utente, chi = (x) => (x.nome ? x.nome + ' (' + x.email + ')' : x.email || 'un altro utente'); let p = null;
+      if (prima) await Shell.disegna();
+      const chiedi = (nuovo, attuale) => UI.conferma('Entrare come un altro utente?', 'Sei collegato come ' + chi(attuale) + '. Il passaggio dall\'altra app è di ' + chi(nuovo) + ': conferma solo se lo hai chiesto tu.', 'Entra come ' + (nuovo.nome || nuovo.email || 'un altro utente'));
+      try { if (g) p = await D.accesso.usaLasciapassare(g, chiedi); } catch (e) { if (e.codice === 'rete' && !Shell.utente) Shell.errAccesso = e.message; else if (!e.codice) console.error(e); }
+      if (p && (!prima || p.id !== prima.id)) return Shell.entrato(p);
+      if (prima) return;
+      if (!Shell.errAccesso) Shell.notaAccesso = 'Il passaggio dall\'altra app non è più valido: entra qui.';
       return Shell.disegna();
     },
     /* la sessione non vale più (scaduta, chiusa da un altro dispositivo): si torna alla schermata di accesso, dicendolo */
@@ -348,7 +352,7 @@
       Shell.utente = p; Shell.persone = await D.profilo.leggi(); Shell.tema(); Shell.archivio();
       try { if (p.email && !p.prova) localStorage.setItem('np:ultimaEmail', p.email); } catch (e) { /* */ }
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* */ }
-      if (!p.nome) { const n = await UI.chiedi('Come ti chiami?', '', 'Nome visibile ai collaboratori'); if (n) Shell.utente = await D.profilo.salva({ nome: n }); }
+      if (!p.nome) { const n = await UI.chiedi('Come ti chiami?', '', 'Nome visibile ai collaboratori'); if (n) { Shell.utente = await D.profilo.salva({ nome: n }); Shell.persone = await D.profilo.leggi(); } } /* il nome appena scelto vale subito anche tra le persone: autore, avatar */
       let inv = null; try { inv = sessionStorage.getItem('np:invito'); sessionStorage.removeItem('np:invito'); } catch (e) { /* */ }
       if (inv) Shell.vai('invito/' + inv); else if (Shell.rotta().r === 'accesso') Shell.vai(''); else Shell.disegna();
     },
@@ -481,11 +485,12 @@
             const [k, ka] = await Promise.all([D.accesso.chiave(u.email, nu), at ? D.accesso.chiave(u.email, at) : null]);
             await D.accesso.impostaPassword(k, ka);
           } catch (er) {
+            if (er.codice === 'attesa') return errCampo(f.attuale || f.nuova, 'Troppi tentativi: riprova tra ' + minuti(er.attesa || 60));
             if (er.codice !== 'credenziali') return errCampo(f.nuova, er.message || 'Password non impostata: riprova');
-            if (f.attuale) { errCampo(f.attuale, 'La password attuale non è corretta'); return f.attuale.select(); }
+            if (f.attuale) { errCampo(f.attuale, er.message || 'La password attuale non è corretta'); return f.attuale.select(); }
             /* il server chiede la password attuale (il tempo dopo il codice è finito): il modulo la aggiunge, tenendo ciò che è già scritto */
             Shell.moduloPassword(el, Object.assign({}, opz, { resto: 0 })); const g = el.querySelector('form'); g.nuova.value = nu; g.conferma.value = nu; g.nuova.dispatchEvent(new Event('input'));
-            return errCampo(g.attuale, 'Serve la password attuale');
+            return errCampo(g.attuale, 'Scrivi la password attuale');
           }
           Shell.utente = Object.assign({}, Shell.utente, { haPassword: true }); mem(localStorage, 'np:pwdopo:' + u.id, null);
           const x = U.$('#pwinv'); if (x) x.remove(); if (U.$('#top')) Shell.barra();
@@ -506,10 +511,13 @@
       /* conto senza password: la proposta sta in cima finché non la si imposta o non si sceglie "Più tardi" (resta il promemoria nel menu) */
       const proposta = Shell.passwordManca() && !mem(localStorage, 'np:pwdopo:' + u.id) ? '<section class="pwinv" id="pwinv" aria-label="Imposta una password"><span class="dico">' + ico('key') + '</span><div class="pw-tx"><b>Imposta una password</b><small class="muted">La prossima volta entri subito, senza aspettare il codice via email.</small></div>' +
         '<div class="pw-az"><button class="btn sm pri" data-c="pw-imposta">Imposta ora</button><button class="btn sm" data-c="pw-dopo">Più tardi</button></div></section>' : '';
-      el.innerHTML = '<div class="home">' +
+      /* pagina iniziale del tutto vuota (nessun documento proprio o condiviso fuori dal cestino): porta la classe "vuota" e, se l'app
+         dichiara un suo benvenuto (cfg.benvenuto), le sezioni vuote non si disegnano: al loro posto c'è ciò che l'app mette con decoraHome */
+      const vuota = !miei.length && !cond.length, sezioni = !(vuota && c.benvenuto);
+      el.innerHTML = '<div class="home' + (vuota ? ' vuota' : '') + '">' +
         '<div class="hhead"><div><p class="ey">Ciao ' + esc((u.nome || '').split(' ')[0] || '') + '</p><h1>' + esc(c.titoloHome) + ' ' + Shell.i(c.aiutoHome || '') + '</h1></div><div class="acts">' + (c.azioniHome || '') + '<button class="btn pri" data-c="nuovo">' + ico('plus') + esc(c.nuovo) + '</button></div></div>' +
-        proposta + '<div id="intro-home"></div>' + '<section><h2 class="sez">Tue <span class="cnt">' + miei.length + '</span></h2>' + (miei.length ? '<div class="dlist" data-l="mie">' + miei.map(scheda).join('') + '</div>' : '<p class="vuoto muted">' + esc(c.vuoto) + '</p>') + '</section>' +
-        '<section><h2 class="sez">Condivise con te <span class="cnt">' + cond.length + '</span></h2>' + (cond.length ? '<div class="dlist" data-l="condivise">' + cond.map(scheda).join('') + '</div>' : '<p class="vuoto muted">Quando qualcuno ti invita, il documento compare qui.</p>') + '</section>' +
+        proposta + '<div id="intro-home"></div>' + (sezioni ? '<section><h2 class="sez">Tue <span class="cnt">' + miei.length + '</span></h2>' + (miei.length ? '<div class="dlist" data-l="mie">' + miei.map(scheda).join('') + '</div>' : '<p class="vuoto muted">' + esc(c.vuoto) + '</p>') + '</section>' +
+        '<section><h2 class="sez">Condivise con te <span class="cnt">' + cond.length + '</span></h2>' + (cond.length ? '<div class="dlist" data-l="condivise">' + cond.map(scheda).join('') + '</div>' : '<p class="vuoto muted">Quando qualcuno ti invita, il documento compare qui.</p>') + '</section>' : '') +
         (cest.length ? '<details class="cest"><summary>' + ico('trash') + 'Cestino (' + cest.length + ')</summary><div class="dlist" data-l="cestino">' + cest.map((d) => '<div class="dcard off"><span class="dico">' + c.icoDoc + '</span><span class="dtx"><b>' + esc(d.titolo) + '</b><small class="muted">eliminato ' + esc(U.fa(d.eliminato)) + '</small></span><button class="btn sm" data-r="' + esc(d.id) + '">' + ico('undo') + 'Ripristina</button><button class="ib0" data-dd="' + esc(d.id) + '" aria-label="Elimina per sempre" title="Elimina per sempre">' + ico('trash') + '</button></div>').join('') + '</div></details>' : '') +
         '</div>';
       U.$$('[data-l]', el).forEach((l) => UI.accorcia(l, PRIMI, 'home-' + l.dataset.l));

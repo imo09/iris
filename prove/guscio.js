@@ -217,7 +217,7 @@ const controlla = (opz) => {
     await osserva(a, '.acard [data-entra]'); await conPassword(a, 'nessuno@esempio.it', 'una password qualsiasi'); await risposta(a); uguali(await a.locator('.aerr').innerText(), 'Email o password non corretti', 'messaggio'); uguali(await a.evaluate(() => window.__occupato), true, 'pulsante in attesa durante la verifica');
   });
   await prova('primo accesso con il codice: la pagina iniziale propone "Imposta una password"; "Più tardi" avvisa e resta il promemoria nel menu', async () => {
-    await conCodice(a, EM, 'Anna Prova'); uguali(await a.evaluate(() => N.Shell.utente.haPassword), false, 'conto senza password');
+    await conCodice(a, EM, 'Anna Prova'); uguali(await a.evaluate(() => N.Shell.utente.haPassword), false, 'conto senza password'); uguali(await a.evaluate(() => N.Shell.nome(N.Shell.utente.id) + '|' + N.Shell.profiloDi(N.Shell.utente.id).nome), 'Anna Prova|Anna Prova', 'il nome appena scelto vale subito tra le persone');
     await a.waitForSelector('#pwinv'); vero(/Imposta una password/.test(await a.locator('#pwinv').innerText()), 'proposta'); uguali(await a.locator('.me.punto').count(), 1, 'segno sul menu del profilo');
     await a.locator('#pwinv button', { hasText: 'Più tardi' }).click(); await avviso(a, 'Finché non la imposti entri con un codice via email'); uguali(await a.locator('#pwinv').count(), 0, 'proposta tolta');
     await a.reload(); await a.waitForSelector('.home'); uguali(await a.locator('#pwinv').count(), 0, 'la proposta non torna'); uguali(await a.locator('.me.punto').count(), 1, 'il promemoria resta'); vero(/password/.test(await a.locator('.me').getAttribute('aria-label')), 'il promemoria ha anche un nome');
@@ -225,6 +225,14 @@ const controlla = (opz) => {
     /* dalla voce si apre il passo; anche lì "Più tardi" chiude dicendolo */
     await a.locator('.pop .menu button', { hasText: 'Imposta una password' }).click(); await a.waitForSelector('.modale [name=nuova]'); await a.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((x) => x.remove()));
     await a.locator('.modale button', { hasText: 'Più tardi' }).click(); await avviso(a, 'Finché non la imposti'); await a.waitForSelector('.modale', { state: 'detached' }); uguali(await a.locator('.me.punto').count(), 1, 'promemoria ancora lì');
+  });
+  await prova('pagina iniziale vuota: se l\'app dichiara un benvenuto (cfg.benvenuto) il nucleo non disegna le sezioni vuote', async () => {
+    await a.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((x) => x.remove())); const era = await a.evaluate(() => N.Shell.cfg.benvenuto), sezioni = async (b) => { await a.evaluate((x) => { N.Shell.cfg.benvenuto = x; return N.Shell.disegna(); }, b); await a.waitForSelector('.home'); return (await a.locator('.home > section:not(#pwinv)').count()) + ' sezioni, vuota ' + (await a.locator('.home.vuota').count()); };
+    uguali(await sezioni(false), '2 sezioni, vuota 1', 'senza benvenuto dichiarato resta come sempre'); vero(/Condivise con te/.test(await a.locator('.home').innerText()), 'sezioni vuote a vista');
+    uguali(await sezioni(true), '0 sezioni, vuota 1', 'con il benvenuto le sezioni vuote non si disegnano'); uguali(await a.locator('.home #intro-home').count(), 1, 'resta il posto per il benvenuto dell\'app'); uguali((await a.evaluate(controlla, { contrasti: true })).join('; '), '', 'controlli');
+    /* con un documento, anche solo condiviso, le sezioni tornano */
+    const id = await a.evaluate(() => N.D.documenti.crea(N.Shell.cfg.app, 'Prova benvenuto').then((d) => d.id)); uguali(await sezioni(true), '2 sezioni, vuota 0', 'con un documento'); await a.evaluate((d) => N.D.documenti.elimina(d), id);
+    uguali(await sezioni(true), '0 sezioni, vuota 1', 'un documento nel cestino non conta'); uguali(await a.locator('.home .cest').count(), 1, 'il cestino resta'); await a.evaluate((d) => N.D.documenti.distruggi(d), id); await sezioni(era);
   });
   await prova('imposta la password: regola, conferma, attesa durante la derivazione; poi proposta e promemoria spariscono', async () => {
     await a.locator('.me').click(); await a.locator('.pop .menu button', { hasText: 'Imposta una password' }).click(); await a.waitForSelector('.modale [name=nuova]');
@@ -287,7 +295,7 @@ const controlla = (opz) => {
     await a.fill('.modale [name=nuova]', PW3); await a.fill('.modale [name=conferma]', PW3); await a.locator('.modale [data-ok]').click(); await avviso(a, 'Password cambiata'); await attendi(async () => (await a.locator('.modale [name=nuova]').inputValue()) === '', 'modulo pronto per un altro cambio');
     /* passati i 10 minuti il modulo ancora aperto non lo sa: il server rifiuta e il campo compare, senza perdere ciò che è scritto */
     await a.evaluate(() => N.D._mutaTab('sessioni', (t) => { Object.values(t).forEach((x) => { if (x.daCodice) x.daCodice = Date.now() - 11 * 60000; }); }));
-    await a.fill('.modale [name=nuova]', PW); await a.fill('.modale [name=conferma]', PW); await a.locator('.modale [data-ok]').click(); await a.waitForSelector('.modale [name=attuale]'); uguali(await a.locator('.modale .aerr').innerText(), 'Serve la password attuale', 'il server la chiede');
+    await a.fill('.modale [name=nuova]', PW); await a.fill('.modale [name=conferma]', PW); await a.locator('.modale [data-ok]').click(); await a.waitForSelector('.modale [name=attuale]'); uguali(await a.locator('.modale .aerr').innerText(), 'Scrivi la password attuale', 'il server la chiede');
     uguali(await a.locator('.modale [name=nuova]').inputValue() + '|' + await a.locator('.modale [name=conferma]').inputValue(), PW + '|' + PW, 'ciò che era scritto resta'); await a.fill('.modale [name=attuale]', PW3); await a.locator('.modale [data-ok]').click(); await avviso(a, 'Password cambiata');
     await chiudi(a); await profilo(a, 'password'); uguali(await a.locator('.modale [name=attuale]').count(), 1, 'ora il modulo chiede quella attuale'); await chiudi(a);
   });
@@ -344,6 +352,18 @@ const controlla = (opz) => {
     /* dove si è già dentro come la stessa persona resta la sessione che c'è */
     const g4 = await passa(APP.id), n = await a.evaluate(() => N.D.accesso.sessioni().then((l) => l.length)); await a.evaluate((x) => { location.hash = '#/passa/' + x; }, g4); await attendi(() => a.evaluate(() => location.hash === '#/'), 'gettone tolto'); await a.waitForSelector('.home');
     uguali(await a.evaluate(() => N.D.accesso.sessioni().then((l) => l.length)), n, 'nessuna sessione in più'); uguali(await a.evaluate((x) => N.D._tab('lasciapassare').then((t) => !!t[x]), g4), false, 'gettone consumato');
+  });
+  await prova('lasciapassare di un\'altra persona: la sessione che c\'è non si sostituisce in silenzio, si chiede conferma dicendo chi c\'è e chi arriva', async () => {
+    const passa = () => a.evaluate((x) => N.D.accesso.lasciapassare(x).then((r) => r.gettone), APP.id), chi = (p) => p.evaluate(() => N.Shell.utente.id);
+    const p = await apri(ca); await p.waitForSelector('.acard'); await p.getByRole('button', { name: /Editor/ }).first().click(); await p.waitForSelector('.home'); const io = await chi(p), nome = await p.evaluate(() => N.Shell.utente.nome); vero(io !== await chi(a), 'due persone diverse');
+    /* all'apertura dell'app: sotto si disegna la pagina di chi c'era, sopra la domanda */
+    await p.goto('about:blank'); await p.goto(A.URL + '#/passa/' + await passa()); await p.waitForSelector('.modale [data-si]'); uguali(await p.locator('.home').count() + ' pagina, ' + await p.locator('.boot').count() + ' avvio', '1 pagina, 0 avvio', 'sotto la domanda c\'è la pagina iniziale'); const t = await p.locator('.modale').innerText();
+    vero(/Entrare come un altro utente\?/.test(t) && t.includes('Sei collegato come ' + nome) && /Il passaggio dall'altra app è di Simo/.test(t) && /Entra come Simo/.test(t), 'domanda: ' + t.replace(/\s+/g, ' ')); uguali(await p.evaluate(() => location.hash), '#/', 'gettone tolto dall\'indirizzo'); uguali(await chi(p), io, 'intanto resta chi c\'era');
+    await p.locator('.modale [data-x]', { hasText: 'Annulla' }).click(); await p.waitForSelector('.modale', { state: 'detached' }); uguali(await chi(p), io, 'senza conferma resta chi c\'era'); uguali(await p.evaluate(() => N.D.documenti.elenca(N.Shell.cfg.app).then(() => 'dentro')), 'dentro', 'la sessione di prima vale ancora');
+    await p.reload(); await p.waitForSelector('.home'); uguali(await p.locator('.modale').count(), 0, 'ricaricando non succede nulla: il gettone non è più nell\'indirizzo');
+    /* ad app aperta, con la conferma */
+    await p.evaluate((x) => { location.hash = '#/passa/' + x; }, await passa()); await p.locator('.modale [data-si]').click(); await attendi(async () => (await chi(p)) === await chi(a), 'con la conferma entra l\'altra persona'); await p.waitForSelector('.home');
+    uguali(await p.evaluate((u) => N.D._tab('sessioni').then((s) => Object.values(s).filter((x) => x.utente === u).length), io), 0, 'la sessione di chi c\'era è chiusa'); await p.close();
   });
   await ca.close();
 

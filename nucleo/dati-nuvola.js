@@ -166,6 +166,9 @@
   via('iris', ['versioni', 'salvaVersione', 'leggiVersione', 'commenti', 'commenta', 'aggiornaCommento']);
   D.zeno.calcola = P.zeno.calcola;
 
+  /* `resta` parte sempre come booleano esplicito: solo `false` apre una sessione breve. Il server di prova, in locale, accetta anche un
+     oggetto per una sessione breve di pochi istanti: passa com'è */
+  const quanto = (resta) => (resta && typeof resta === 'object' ? resta : resta !== false), corta = (resta) => resta === false || (!!resta && typeof resta === 'object');
   let chiesto = false;
   D.accesso = {
     /* regola e derivazione della chiave stanno nel browser e sono le stesse della modalità prova: al server arriva solo la chiave */
@@ -175,11 +178,11 @@
     /* `richiesta` di norma manca: vale quella tenuta da inviaCodice. `resta` falso apre una sessione breve */
     async verificaCodice(email, codice, richiesta, resta) {
       let q = null; try { q = JSON.parse(ls.get('np:richiesta') || 'null'); } catch (e) { q = null; }
-      const r = await chiama('accesso.verificaCodice', [email, codice, richiesta || (q && q.e === norma(email) ? q.r : ''), resta !== false], ''); ls.set('np:richiesta', null); return dentro(r, resta === false, true);
+      const r = await chiama('accesso.verificaCodice', [email, codice, richiesta || (q && q.e === norma(email) ? q.r : ''), quanto(resta)], ''); ls.set('np:richiesta', null); return dentro(r, corta(resta), true);
     },
-    async verificaLink(t, resta) { return dentro(await chiama('accesso.verificaLink', [t, resta !== false], ''), resta === false, true); },
+    async verificaLink(t, resta) { return dentro(await chiama('accesso.verificaLink', [t, quanto(resta)], ''), corta(resta), true); },
     /* accesso con la password: `chiave` è la derivazione fatta qui (D.accesso.chiave). Errori: "credenziali", oppure "attesa" con i secondi */
-    async entra(email, chiave, resta) { return dentro(await chiama('accesso.entra', [norma(email), chiave, resta !== false], ''), resta === false, false); },
+    async entra(email, chiave, resta) { return dentro(await chiama('accesso.entra', [norma(email), chiave, quanto(resta)], ''), corta(resta), false); },
     /* imposta o cambia la password; `attuale` (la chiave della password attuale) può mancare se il conto non ne ha una o se si è appena entrati con il codice */
     async impostaPassword(chiave, attuale) { const r = await chiama('accesso.impostaPassword', [chiave, attuale || null]); if (io) ricorda(Object.assign({}, io, { haPassword: true })); return r; },
     /* per quanti millisecondi ancora si può impostare la password senza quella attuale, per quanto ne sa questa scheda (decide il server) */
@@ -190,13 +193,18 @@
     esciAltri: () => chiama('accesso.esciAltri', []),
     /* da un'app all'altra: il gettone monouso da mettere nell'indirizzo dell'app di arrivo */
     async lasciapassare(versoApp) { const r = await chiama('accesso.lasciapassare', [versoApp]); if (!r || typeof r.gettone !== 'string' || !r.gettone) throw errore('server', 'Risposta inattesa dal server: riprova tra poco'); return { gettone: r.gettone }; },
-    /* all'arrivo: il server apre una sessione nuova per la stessa persona, lunga quanto quella di partenza. Se qui si è già collegati come
-       quella persona resta la sessione che c'è e quella nuova si chiude; se c'era un'altra persona esce lei, con le sue copie */
-    async usaLasciapassare(gettone) {
+    /* all'arrivo: il server apre una sessione nuova per la stessa persona, lunga quanto quella di partenza (il gettone si consuma al
+       primo uso). La chiamata parte senza la sessione di questa scheda, che un rifiuto non deve far cadere. Una sessione già aperta qui
+       non si sostituisce mai in silenzio: se è della stessa persona resta quella e la nuova si chiude; se è di un'altra decide
+       `conferma(nuovo, attuale)`, e senza conferma resta chi c'era */
+    async usaLasciapassare(gettone, conferma) {
       const r = await chiama('accesso.usaLasciapassare', [gettone], '');
-      if (!r || typeof r.token !== 'string' || !r.token || !r.profilo || !r.profilo.id) throw errore('server', 'Risposta inattesa dal server: riprova tra poco');
+      if (!r || typeof r.token !== 'string' || !r.token || !r.profilo || typeof r.profilo !== 'object' || !r.profilo.id) throw errore('server', 'Risposta inattesa dal server: riprova tra poco');
       const chiudi = (t) => chiama('accesso.esci', [], t).catch(() => { /* scadrà da sola */ });
-      if (token && io && io.id === r.profilo.id) { await chiudi(r.token); const p = Object.assign({}, io); if (typeof r.haPassword === 'boolean') p.haPassword = r.haPassword; ricorda(p); return p; }
+      if (token && io) {
+        const stesso = io.id === r.profilo.id;
+        if (stesso || !(conferma && await conferma({ id: r.profilo.id, nome: r.profilo.nome, email: r.profilo.email, avatar: r.profilo.avatar }, io))) { await chiudi(r.token); if (stesso && io && typeof r.haPassword === 'boolean') ricorda(Object.assign({}, io, { haPassword: r.haPassword })); return io; }
+      }
       if (token) { await chiudi(token); await pulisci(); }
       /* la durata la decide il server: se la risposta non la dice, la si legge dall'elenco delle sessioni; nel dubbio vale quella breve */
       let corta = typeof r.persistente === 'boolean' ? !r.persistente : null;
