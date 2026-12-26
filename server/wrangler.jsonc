@@ -11,6 +11,8 @@
     "bindings": [{ "name": "DOC", "class_name": "Documento" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Documento"] }],
+  // pulizia regolare di ciò che è scaduto (sessioni, codici, contatori, invii): una volta all'ora
+  "triggers": { "crons": ["23 * * * *"] },
   // freni: richieste di codice e tentativi di accesso per indirizzo IP, chiamate per persona,
   // prove di password (per indirizzo IP all'accesso, per persona al cambio), lasciapassare (per persona chi lo chiede, per indirizzo IP chi lo usa)
   "ratelimits": [
