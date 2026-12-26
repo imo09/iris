@@ -105,7 +105,7 @@
     return { u, d, r, master, titolare, admin: master || r === 'admin', capo: master || titolare };
   }
   /* registro del documento: ogni azione di gestione, di chiunque; quelle fatte in veste di master lo dicono */
-  const annota = (docId, g, azione, dettaglio) => mutaTab('registro', (t) => { (t[docId] = t[docId] || []).unshift({ quando: U.ora(), chi: { utente: g.u.id, nome: nomeDi(g.u) }, master: !!g.master && g.r !== 'admin', azione, dettaglio }); t[docId] = t[docId].slice(0, 500); });
+  const annota = (docId, g, azione, dettaglio, titolo) => mutaTab('registro', (t) => { (t[docId] = t[docId] || []).unshift(Object.assign({ quando: U.ora(), chi: { utente: g.u.id, nome: nomeDi(g.u) }, master: !!g.master && g.r !== 'admin', azione, dettaglio }, titolo ? { titolo } : null)); t[docId] = t[docId].slice(0, 500); });
   /* chi scende di ruolo o lascia il documento non lascia in giro ciò che aveva creato con poteri che non ha più */
   const ricadute = (docId, uid, ruolo) => mutaTab('inviti', (t) => { Object.keys(t).forEach((k) => { const i = t[k]; if (i.documento !== docId || i.da !== uid) return; if (i.tipo !== 'email') { if (ruolo !== 'admin') delete t[k]; } else if (!i.usato && (!ruolo || ruolo === 'lettore' || (ruolo === 'editor' && i.ruolo === 'admin'))) delete t[k]; }); });
   /* inviti per email in attesa: si attivano al primo accesso con quella email */
@@ -365,7 +365,9 @@
       await mutaTab('documenti', (t) => { delete t[id]; });
       await mutaTab('membri', (m) => { Object.keys(m).forEach((k) => { if (m[k].documento === id) delete m[k]; }); });
       await mutaTab('inviti', (t) => { Object.keys(t).forEach((k) => { if (t[k].documento === id) delete t[k]; }); });
-      await mutaTab('registro', (t) => { delete t[id]; });
+      /* eliminato in veste di master: il registro non sparisce con il documento e ne ricorda titolo e titolare */
+      if (g.master && !g.titolare) await annota(id, g, 'elimina', 'Documento "' + g.d.titolo + '" eliminato per sempre (titolare: ' + nomeDi((await tab('profili'))[g.d.proprietario]) + ')', g.d.titolo);
+      else await mutaTab('registro', (t) => { delete t[id]; });
       for (const k of await KV.chiavi('file:')) { const f = await KV.get(k); if (f && f.meta && f.meta.documento === id) await KV.del(k); }
       for (const k of ['z:', 'iv:', 'ic:']) await KV.del(k + id);
       try { indexedDB.deleteDatabase('iris-lavagna:' + id); } catch (e) { /* */ }
@@ -480,17 +482,25 @@
     },
     async linkLettura(docId, giorni) {
       const g = await gestione(docId, 'admin'); if (g.d.lettura === false) throw errore('spenta', 'La lettura con il link è spenta');
-      const ms = giorni && typeof giorni === 'object' ? +giorni.provaMs || 0 : (+giorni || 0) * GIORNO, i = { codice: U.codice(40), tipo: 'lettura', documento: docId, da: g.u.id, creato: U.ora(), scadenza: ms ? new Date(Date.now() + ms).toISOString() : null };
+      const ms = giorni && typeof giorni === 'object' ? +giorni.provaMs || 0 : (+giorni || 0) * GIORNO, i = { id: U.uid(), codice: U.codice(40), tipo: 'lettura', documento: docId, da: g.u.id, creato: U.ora(), scadenza: ms ? new Date(Date.now() + ms).toISOString() : null };
       await mutaTab('inviti', (t) => { t[i.codice] = i; }); await annota(docId, g, 'link', 'Link di lettura creato'); return { codice: i.codice, scadenza: i.scadenza };
     },
     /* link con ruolo: li creano gli Admin, solo per Lettore ed Editor */
     async creaLink(docId, ruolo, giorni) {
       const g = await gestione(docId, 'admin'); if (ruolo !== 'lettore' && ruolo !== 'editor') throw errore('ruolo', 'Un link porta solo il ruolo di Lettore o di Editor');
-      const c = U.codice(20), i = { codice: c, tipo: 'link', documento: docId, ruolo, da: g.u.id, creato: U.ora(), scadenza: giorni ? new Date(Date.now() + giorni * GIORNO).toISOString() : null, usato: null };
+      const c = U.codice(20), i = { id: U.uid(), codice: c, tipo: 'link', documento: docId, ruolo, da: g.u.id, creato: U.ora(), scadenza: giorni ? new Date(Date.now() + giorni * GIORNO).toISOString() : null, usato: null };
       await mutaTab('inviti', (t) => { t[c] = i; }); await annota(docId, g, 'link', 'Link creato con il ruolo di ' + NOMI_RUOLI[ruolo]); return i;
     },
-    async links(docId) { await gestione(docId, 'admin'); return Object.values(await tab('inviti')).filter((i) => i.documento === docId && (i.tipo === 'link' || i.tipo === 'lettura')).map((i) => ({ codice: i.codice, tipo: i.tipo, ruolo: i.ruolo || null, creato: i.creato, scadenza: i.scadenza || null })); },
-    async revocaLink(codice) { const i = (await tab('inviti'))[codice]; if (!i || i.tipo === 'email') return; const g = await gestione(i.documento, 'admin'); await mutaTab('inviti', (t) => { delete t[codice]; }); await annota(i.documento, g, 'revoca', i.tipo === 'lettura' ? 'Link di lettura revocato' : 'Link revocato'); if (i.tipo === 'lettura') avvisa('lettura', { doc: i.documento }); },
+    /* `id` è l'identificativo pubblico del link: non è il codice e non apre nulla. Il master che non è nel documento vede che i link
+       esistono ma non i codici (`codice: null`): con un codice leggerebbe, o entrerebbe, senza essersi aggiunto */
+    async links(docId) {
+      const g = await gestione(docId, 'admin'), pr = await tab('profili'), cieco = g.master && !g.r;
+      return Object.values(await tab('inviti')).filter((i) => i.documento === docId && (i.tipo === 'link' || i.tipo === 'lettura')).map((i) => ({ id: i.id || null, codice: cieco ? null : i.codice, tipo: i.tipo, documento: docId, ruolo: i.ruolo || null, creato: i.creato, scadenza: i.scadenza || null, usato: i.usato || null, da: i.da ? { utente: i.da, nome: nomeDi(pr[i.da]) } : null }));
+    },
+    /* con il documento come secondo argomento il primo può essere l'identificativo pubblico (o il codice) di un link di quel documento */
+    async revocaLink(quale, docId) {
+      const t0 = await tab('inviti'), i = docId ? Object.values(t0).find((x) => x.documento === docId && x.tipo !== 'email' && (x.id === quale || x.codice === quale)) : t0[quale]; if (!i || i.tipo === 'email') return;
+      const codice = i.codice, g = await gestione(i.documento, 'admin'); await mutaTab('inviti', (t) => { delete t[codice]; }); await annota(i.documento, g, 'revoca', i.tipo === 'lettura' ? 'Link di lettura revocato' : 'Link revocato'); if (i.tipo === 'lettura') avvisa('lettura', { doc: i.documento }); },
     async usaLink(codice) {
       const u = await devoEssere(); const i = (await tab('inviti'))[codice];
       if (!i || i.tipo !== 'link') throw errore('link', 'Link non valido o revocato');
@@ -500,7 +510,7 @@
       avvisa('membri', { doc: i.documento }); return i.documento;
     },
     /* attività di gestione del documento, per gli Admin: dalla più recente */
-    async registro(docId) { await gestione(docId, 'admin'); return ((await tab('registro'))[docId] || []).slice(0, 200); }
+    async registro(docId) { await gestione(docId, 'admin'); return ((await tab('registro'))[docId] || []).slice(0, 200).map((x) => ({ quando: x.quando, chi: x.chi, master: !!x.master, azione: x.azione, dettaglio: x.dettaglio })); }
   };
 
   /* invito via email: il link fa leggere (se la lettura è accesa), non fa entrare in un conto. Per entrare serve il codice mandato all'indirizzo invitato */
@@ -536,7 +546,15 @@
         .filter((d) => !q || [d.titolo, d.titolare.nome, d.titolare.email].some((x) => String(x || '').toLowerCase().includes(q))).sort((a, b) => String(b.modificato).localeCompare(String(a.modificato)));
       return { documenti: tutti.slice((n - 1) * PER, n * PER), pagina: n, altre: tutti.length > n * PER };
     },
-    async registro(docId) { await soloMaster(); return ((await tab('registro'))[docId] || []).slice(0, 200); }
+    /* con un documento: il suo registro (anche di un documento che il master ha eliminato per sempre). Senza: le ultime 200 azioni fatte
+       in veste di master su tutta la piattaforma, dalla più recente, con in più `documento` e `titolo` (per un documento eliminato, quello che aveva) */
+    async registro(docId) {
+      await soloMaster(); const reg = await tab('registro'), voce = (x) => ({ quando: x.quando, chi: x.chi, master: !!x.master, azione: x.azione, dettaglio: x.dettaglio });
+      if (docId) return (reg[docId] || []).slice(0, 200).map(voce);
+      const docs = await tab('documenti'), out = [];
+      Object.keys(reg).forEach((id) => { const titolo = docs[id] ? docs[id].titolo : ((reg[id].find((x) => x.titolo) || {}).titolo || ''); reg[id].forEach((x) => { if (x.master) out.push(Object.assign(voce(x), { documento: id, titolo })); }); });
+      return out.sort((a, b) => String(b.quando).localeCompare(String(a.quando))).slice(0, 200);
+    }
   };
   /* solo per le prove: chi è master in modalità prova */
   D._master = async (email) => { await mutaTab('config', (t) => { t.master = [].concat(email || []); }); master0 = null; };
