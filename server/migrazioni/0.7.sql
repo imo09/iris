@@ -73,12 +73,13 @@ UPDATE inviti SET da = (SELECT proprietario FROM documenti WHERE documenti.id = 
 CREATE INDEX IF NOT EXISTS inviti_link ON inviti (link);
 CREATE INDEX IF NOT EXISTS inviti_lettura ON inviti (lettura);
 
--- registro delle azioni di gestione dei documenti
+-- registro delle azioni di gestione dei documenti (chi le ha fatte, con il nome di quel momento, e se in veste di master)
 CREATE TABLE IF NOT EXISTS registro (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   documento TEXT NOT NULL,
   il TEXT NOT NULL,
   chi TEXT NOT NULL,
+  nome TEXT NOT NULL DEFAULT '',
   master INTEGER NOT NULL DEFAULT 0,
   azione TEXT NOT NULL,
   dettaglio TEXT NOT NULL DEFAULT ''

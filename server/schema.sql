@@ -121,12 +121,14 @@ CREATE INDEX IF NOT EXISTS inviti_email ON inviti (email);
 CREATE INDEX IF NOT EXISTS inviti_link ON inviti (link);
 CREATE INDEX IF NOT EXISTS inviti_lettura ON inviti (lettura);
 
--- registro delle azioni di gestione dei documenti (inviti, ruoli, cessioni, lettura, link), con il segno di quelle fatte dal master
+-- registro delle azioni di gestione dei documenti (inviti, ruoli, cessioni, lettura, link), con il segno di quelle fatte dal master.
+-- chi: la persona; nome: il suo nome in quel momento, che resta leggibile anche se il conto viene eliminato
 CREATE TABLE IF NOT EXISTS registro (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   documento TEXT NOT NULL,
   il TEXT NOT NULL,
   chi TEXT NOT NULL,
+  nome TEXT NOT NULL DEFAULT '',
   master INTEGER NOT NULL DEFAULT 0,
   azione TEXT NOT NULL,
   dettaglio TEXT NOT NULL DEFAULT ''
