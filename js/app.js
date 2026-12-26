@@ -174,7 +174,7 @@
       { ruolo: 'editor', utente: 'p-giulia', icona: 'edit', desc: 'Modifica le lavagne, vota e commenta' },
       { ruolo: 'lettore', utente: 'p-marco', icona: 'eye', desc: 'Guarda, commenta ed esporta, senza modificare' }
     ],
-    semina, sceltaNuovo, introHome, decoraHome,
+    semina, sceltaNuovo, introHome, decoraHome, benvenuto: true,
     creaContenuto: async (d, scelta) => { if (scelta && scelta.esempio) return esempioCompleto(d); const c = contenutoDa(scelta); if (c) await scrivi(d.id, c); },
     apri: (doc, el) => I.apriLavagna(doc, el),
     esportaContenuto: async (d) => {

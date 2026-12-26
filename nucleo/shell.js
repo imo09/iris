@@ -206,7 +206,7 @@
           /* con il server il link non agisce alla sola apertura: serve un gesto, così né un programma che legge la posta né un link ricevuto da altri fanno entrare da soli */
           let resta = mem(localStorage, 'np:resta') !== '0';
           if (D.modo !== 'prova') { await Shell.accesso(root); const r = await Shell.confermaLink(resta); if (!r) return Shell.vai(''); resta = r.resta; }
-          try { return Shell.entrato(await D.accesso.verificaLink(rt.id, resta)); } catch (e) { Shell.errAccesso = e.message; return Shell.vai(''); }
+          try { return Shell.entrato(await D.accesso.verificaLink(rt.id, resta), { daCodice: true }); } catch (e) { Shell.errAccesso = e.message; return Shell.vai(''); }
         }
         const err = Shell.errAccesso, nota = Shell.notaAccesso; Shell.errAccesso = null; Shell.notaAccesso = null;
         return Shell.accesso(root, err, nota);
@@ -346,13 +346,15 @@
       catch (e) { UI.toast('Non hai più accesso a questo documento'); Shell.doc = null; Shell.vai(''); }
     },
 
-    /* nucleo 0.5: ingresso dopo l'accesso (anche dal link dell'email e dal lasciapassare). Se il conto non ha una password, la proposta
-       "Imposta una password" compare nella pagina iniziale e resta come promemoria nel menu finché manca */
-    async entrato(p) {
+    /* nucleo 0.5: ingresso dopo l'accesso (anche dal link dell'email e dal lasciapassare). Dopo una verifica con il codice o con il link
+       (opz.daCodice), se il conto non ha una password, il flusso mostra il passo "Imposta una password": dopo il nome, per un conto nuovo.
+       Con "Più tardi" si prosegue e su questo dispositivo il passo non torna: resta il promemoria nel menu finché la password manca */
+    async entrato(p, opz) {
       Shell.utente = p; Shell.persone = await D.profilo.leggi(); Shell.tema(); Shell.archivio();
       try { if (p.email && !p.prova) localStorage.setItem('np:ultimaEmail', p.email); } catch (e) { /* */ }
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* */ }
       if (!p.nome) { const n = await UI.chiedi('Come ti chiami?', '', 'Nome visibile ai collaboratori'); if (n) { Shell.utente = await D.profilo.salva({ nome: n }); Shell.persone = await D.profilo.leggi(); } } /* il nome appena scelto vale subito anche tra le persone: autore, avatar */
+      if (opz && opz.daCodice && Shell.passwordManca() && !mem(localStorage, 'np:pwdopo:' + Shell.utente.id)) await Shell.passoPassword();
       let inv = null; try { inv = sessionStorage.getItem('np:invito'); sessionStorage.removeItem('np:invito'); } catch (e) { /* */ }
       if (inv) Shell.vai('invito/' + inv); else if (Shell.rotta().r === 'accesso') Shell.vai(''); else Shell.disegna();
     },
@@ -372,7 +374,7 @@
         '<p class="muted small piede">' + esc(c.nome) + ' ' + esc(Shell.versione) + ' - ' + (prova ? 'modalità prova: i dati restano su questo dispositivo' : 'accesso sicuro con codice via email o con password') + '<br><a href="privacy.html" target="_blank" rel="noopener">Informativa sulla privacy</a></p></div></div>';
       UI.posaStriscia(); if (N.Avvio) N.Avvio.barra();
       const passo = U.$('#passo'); let conto = null;
-      const entra = (p) => { clearInterval(conto); return Shell.entrato(p); };
+      const entra = (p, opz) => { clearInterval(conto); return Shell.entrato(p, opz); };
       /* primo passo: email e password, oppure il codice via email */
       const principale = (msg) => {
         clearInterval(conto);
@@ -424,7 +426,7 @@
         vivo(f); f.c.focus(); if (msg) errCampo(f.c, msg);
         const invia = async () => {
           if (inVolo) return; inVolo = true;
-          try { entra(await D.accesso.verificaCodice(em, f.c.value, null, resta)); } catch (er) { if (/Troppi|scaduto|Nessun/.test(er.message)) sblocca(); errCampo(f.c, er.message); }
+          try { entra(await D.accesso.verificaCodice(em, f.c.value, null, resta), { daCodice: true }); } catch (er) { if (/Troppi|scaduto|Nessun/.test(er.message)) sblocca(); errCampo(f.c, er.message); }
           inVolo = false;
         };
         f.c.oninput = () => { f.c.value = f.c.value.replace(/\D/g, '').slice(0, 6); if (f.c.value.length === 6) invia(); };
@@ -448,13 +450,25 @@
 
     /* password: manca finché il conto non ne ha una (gli utenti di esempio della modalità prova non vengono sollecitati) */
     passwordManca() { const u = Shell.utente; return !!u && u.haPassword === false && !u.prova; },
-    /* "Più tardi": lo dice chiaro, toglie la proposta dalla pagina iniziale di questo dispositivo e lascia il promemoria nel menu */
+    /* passo "Imposta una password" del flusso di accesso: prende il posto della schermata di accesso e finisce quando la password è
+       impostata oppure con "Più tardi" */
+    passoPassword() {
+      return new Promise((ok) => {
+        const c = Shell.cfg;
+        U.$('#app').innerHTML = '<div class="accesso"><div class="acard"><div class="abrand">' + c.logo + '<span class="abt"><b class="wm">' + esc(c.nome) + '</b><small><b>nautargo</b></small></span></div>' +
+          '<h2 class="apasso">Imposta una password ' + Shell.i('accesso') + '</h2><p class="muted">Con una password entri subito, senza aspettare il codice via email. Il codice resta sempre disponibile, anche se la dimentichi.</p><div data-pw></div></div></div>';
+        UI.posaStriscia(); const el = U.$('#app [data-pw]');
+        Shell.moduloPassword(el, { resto: 0, dopo: 'Più tardi', suDopo: () => { Shell.passwordDopo(); ok(); }, fatto: ok });
+        const primo = el.querySelector('input:not([hidden])'); if (primo) primo.focus();
+      });
+    },
+    /* "Più tardi": lo dice chiaro e su questo dispositivo il passo non torna; resta il promemoria nel menu */
     passwordDopo() {
-      mem(localStorage, 'np:pwdopo:' + Shell.utente.id, '1'); const x = U.$('#pwinv'); if (x) x.remove();
+      mem(localStorage, 'np:pwdopo:' + Shell.utente.id, '1');
       UI.toast('Va bene. Finché non la imposti entri con un codice via email: la trovi nel menu del profilo.', '', null, { durata: 7 });
     },
     async restoCodice() { try { return Shell.utente.haPassword === true ? await D.accesso.codiceRecente() : 0; } catch (e) { return 0; } },
-    /* finestra "Imposta una password" (o "Cambia la password"): la proposta dopo il primo accesso con il codice e la voce del promemoria */
+    /* finestra "Imposta una password" (o "Cambia la password"), dalla voce del promemoria nel menu */
     async password() {
       const ha = Shell.utente.haPassword === true, resto = await Shell.restoCodice();
       const w = UI.modale('<h2>' + (ha ? 'Cambia la password' : 'Imposta una password') + ' ' + Shell.i('accesso') + '</h2>' + (ha ? '' : '<p class="muted">Con una password entri subito, senza aspettare il codice via email. Il codice resta sempre disponibile, anche se la dimentichi.</p>') + '<div data-pw></div>', { classe: 'stretta' });
@@ -493,7 +507,7 @@
             return errCampo(g.attuale, 'Scrivi la password attuale');
           }
           Shell.utente = Object.assign({}, Shell.utente, { haPassword: true }); mem(localStorage, 'np:pwdopo:' + u.id, null);
-          const x = U.$('#pwinv'); if (x) x.remove(); if (U.$('#top')) Shell.barra();
+          if (U.$('#top')) Shell.barra();
           UI.toast(ha ? 'Password cambiata: gli altri dispositivi dovranno entrare di nuovo' : 'Password impostata: la prossima volta entri con email e password');
           if (opz.fatto) opz.fatto();
         });
@@ -508,15 +522,12 @@
       const scheda = (d) => '<a class="dcard" data-doc="' + d.id + '" href="#/d/' + d.id + '"><span class="dico">' + c.icoDoc + '</span><span class="dtx"><b>' + esc(d.titolo) + '</b><small class="muted">' + esc(U.fa(d.modificato)) + (d.ruolo !== 'proprietario' ? ' - di ' + esc(Shell.nome(d.proprietario)) : '') + '</small></span>' +
         '<span class="dmem">' + d.membri.slice(0, 3).map((m) => UI.avatar(Shell.profiloDi(m), 22)).join('') + '</span>' + (d.ruolo !== 'proprietario' ? '<span class="chip">' + UI.ruolo(d.ruolo) + '</span>' : '') +
         '<button class="ib0" data-pop data-m="' + d.id + '" aria-label="Azioni">' + ico('menu') + '</button></a>';
-      /* conto senza password: la proposta sta in cima finché non la si imposta o non si sceglie "Più tardi" (resta il promemoria nel menu) */
-      const proposta = Shell.passwordManca() && !mem(localStorage, 'np:pwdopo:' + u.id) ? '<section class="pwinv" id="pwinv" aria-label="Imposta una password"><span class="dico">' + ico('key') + '</span><div class="pw-tx"><b>Imposta una password</b><small class="muted">La prossima volta entri subito, senza aspettare il codice via email.</small></div>' +
-        '<div class="pw-az"><button class="btn sm pri" data-c="pw-imposta">Imposta ora</button><button class="btn sm" data-c="pw-dopo">Più tardi</button></div></section>' : '';
       /* pagina iniziale del tutto vuota (nessun documento proprio o condiviso fuori dal cestino): porta la classe "vuota" e, se l'app
          dichiara un suo benvenuto (cfg.benvenuto), le sezioni vuote non si disegnano: al loro posto c'è ciò che l'app mette con decoraHome */
       const vuota = !miei.length && !cond.length, sezioni = !(vuota && c.benvenuto);
       el.innerHTML = '<div class="home' + (vuota ? ' vuota' : '') + '">' +
         '<div class="hhead"><div><p class="ey">Ciao ' + esc((u.nome || '').split(' ')[0] || '') + '</p><h1>' + esc(c.titoloHome) + ' ' + Shell.i(c.aiutoHome || '') + '</h1></div><div class="acts">' + (c.azioniHome || '') + '<button class="btn pri" data-c="nuovo">' + ico('plus') + esc(c.nuovo) + '</button></div></div>' +
-        proposta + '<div id="intro-home"></div>' + (sezioni ? '<section><h2 class="sez">Tue <span class="cnt">' + miei.length + '</span></h2>' + (miei.length ? '<div class="dlist" data-l="mie">' + miei.map(scheda).join('') + '</div>' : '<p class="vuoto muted">' + esc(c.vuoto) + '</p>') + '</section>' +
+        '<div id="intro-home"></div>' + (sezioni ? '<section><h2 class="sez">Tue <span class="cnt">' + miei.length + '</span></h2>' + (miei.length ? '<div class="dlist" data-l="mie">' + miei.map(scheda).join('') + '</div>' : '<p class="vuoto muted">' + esc(c.vuoto) + '</p>') + '</section>' +
         '<section><h2 class="sez">Condivise con te <span class="cnt">' + cond.length + '</span></h2>' + (cond.length ? '<div class="dlist" data-l="condivise">' + cond.map(scheda).join('') + '</div>' : '<p class="vuoto muted">Quando qualcuno ti invita, il documento compare qui.</p>') + '</section>' : '') +
         (cest.length ? '<details class="cest"><summary>' + ico('trash') + 'Cestino (' + cest.length + ')</summary><div class="dlist" data-l="cestino">' + cest.map((d) => '<div class="dcard off"><span class="dico">' + c.icoDoc + '</span><span class="dtx"><b>' + esc(d.titolo) + '</b><small class="muted">eliminato ' + esc(U.fa(d.eliminato)) + '</small></span><button class="btn sm" data-r="' + esc(d.id) + '">' + ico('undo') + 'Ripristina</button><button class="ib0" data-dd="' + esc(d.id) + '" aria-label="Elimina per sempre" title="Elimina per sempre">' + ico('trash') + '</button></div>').join('') + '</div></details>' : '') +
         '</div>';
@@ -543,8 +554,6 @@
           UI.menu(m, voci); return; }
         if (r) { try { await D.documenti.ripristina(r.dataset.r); } catch (er) { UI.errore(er); } Shell.disegna(); return; }
         if (b && b.dataset.c === 'nuovo') return Shell.nuovo();
-        if (b && b.dataset.c === 'pw-imposta') return Shell.password();
-        if (b && b.dataset.c === 'pw-dopo') return Shell.passwordDopo();
         if (b && c.azioneHome) c.azioneHome(b.dataset.c, Shell);
       };
     },

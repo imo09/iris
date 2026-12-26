@@ -29,7 +29,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   await prova('accesso: inserimento automatico del codice e link simulato', async () => {
     const c2 = await nuovoCtx(), p = await A.pagina(c2, errori); await p.goto(A.URL); await p.waitForSelector('.acard');
     await p.fill('[name=email]', 'nuova@esempio.it'); await p.getByRole('button', { name: 'Ricevi il codice' }).click(); await p.waitForSelector('[name=c]');
-    await p.getByRole('button', { name: 'Apri il link dell\'email' }).click(); await p.waitForSelector('.modale input', { timeout: 8000 }); await p.fill('.modale input', 'Prova'); await p.getByRole('button', { name: 'Salva' }).click(); await p.waitForSelector('.home'); await c2.close();
+    await p.getByRole('button', { name: 'Apri il link dell\'email' }).click(); await p.waitForSelector('.modale input', { timeout: 8000 }); await p.fill('.modale input', 'Prova'); await p.getByRole('button', { name: 'Salva' }).click(); await p.getByRole('button', { name: 'Più tardi' }).click(); /* passo "Imposta una password" */ await p.waitForSelector('.home'); await c2.close();
   });
   await prova('Lettore: chip, nessuno strumento, commenti disponibili', async () => {
     const c2 = await nuovoCtx(), p = await entra(c2, 'Lettore', 'Nomi per la nuova app');
@@ -39,7 +39,7 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
 
   console.log('Benvenuto ed esempio completo');
   /* un conto nuovo (modalità prova, accesso con il codice): parte senza lavagne, quindi con la pagina iniziale vuota */
-  const contoNuovo = async (email, opz) => { const c2 = await nuovoCtx(opz), p = await A.pagina(c2, errori); await p.goto(A.URL); await p.waitForSelector('.acard'); await p.fill('[name=email]', email); await p.getByRole('button', { name: 'Ricevi il codice' }).click(); await p.waitForSelector('[name=c]'); await p.getByRole('button', { name: 'Inserisci il codice' }).click(); await p.waitForSelector('.modale input', { timeout: 8000 }); await p.fill('.modale input', 'Nora'); await p.getByRole('button', { name: 'Salva' }).click(); await p.waitForSelector('.home'); return p; };
+  const contoNuovo = async (email, opz) => { const c2 = await nuovoCtx(opz), p = await A.pagina(c2, errori); await p.goto(A.URL); await p.waitForSelector('.acard'); await p.fill('[name=email]', email); await p.getByRole('button', { name: 'Ricevi il codice' }).click(); await p.waitForSelector('[name=c]'); await p.getByRole('button', { name: 'Inserisci il codice' }).click(); await p.waitForSelector('.modale input', { timeout: 8000 }); await p.fill('.modale input', 'Nora'); await p.getByRole('button', { name: 'Salva' }).click(); await p.getByRole('button', { name: 'Più tardi' }).click(); /* passo "Imposta una password" */ await p.waitForSelector('.home'); return p; };
   const aCasa = async (p) => { await p.evaluate(() => { location.hash = '#/'; }); await p.waitForSelector('.home'); };
   const mie = (p) => p.evaluate(() => N.D.documenti.elenca('iris').then((l) => l.map((d) => d.titolo + (d.eliminato ? ' (cestino)' : ''))));
   await prova('benvenuto: a pagina iniziale vuota le partenze grandi prendono il posto della striscia; con una lavagna torna la striscia', async () => {

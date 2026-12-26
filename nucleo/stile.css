@@ -264,13 +264,11 @@ h1 .ibtn, h2 .ibtn { vertical-align: 4px; }
 .acod { display: flex; flex-direction: column; } .acod .h3 { margin: 0 0 4px; } .acod .muted { margin: 0 0 10px; }
 #passo > .nota, .fpw > .nota { margin: 0 0 12px; }
 
-/* promemoria della password: segno sul menu del profilo e sulla sua voce; proposta nella pagina iniziale */
+/* promemoria della password: segno sul menu del profilo e sulla sua voce; titolo del passo "Imposta una password" */
 .me { position: relative; }
 .me.punto::after { content: ''; position: absolute; top: 1px; right: 1px; width: 11px; height: 11px; border-radius: 50%; background: var(--acct); border: 2px solid var(--sup); }
 .menu button.punto span::after { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--acct); margin-left: 8px; vertical-align: 1px; }
-.pwinv { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; background: var(--sup); border: 1px solid var(--line); border-left: 3px solid var(--acct); border-radius: var(--r); }
-.pw-tx { display: flex; flex-direction: column; flex: 1 1 220px; min-width: 0; } .pw-tx b { font-weight: 600; }
-.pw-az { display: flex; gap: 8px; flex-wrap: wrap; }
+.apasso { margin: 18px 0 6px; } .acard > .apasso + .muted { margin: 0 0 14px; }
 
 /* profilo: password e dispositivi collegati, sotto i dati che si salvano con "Salva" */
 .psez { margin-top: 16px; border-top: 1px solid var(--line2); }
