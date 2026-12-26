@@ -4,6 +4,7 @@
    e un Durable Object per documento (contenuto, file e tempo reale).
    Le funzioni hanno gli stessi nomi dell'adattatore locale nucleo/dati.js, e le stesse regole dei ruoli. */
 import { DurableObject } from 'cloudflare:workers';
+import { MODELLI, COMPITI, esegui } from './assistente.js';
 
 const CFG = {
   cifre: 6, durataMin: 10, attesaSec: 60, tentativi: 5, codiciOra: 6, sessioneGiorni: 60,
@@ -29,8 +30,14 @@ const CFG = {
   /* collegamenti tra iris e zeno: legami per documento e per chiamata, board interrogate da una sola chiamata (il piano gratuito concede 50 richieste
      interne), documenti avvisati quando un legame cambia, avvisi di accesso restituiti, richieste di accesso al giorno per persona, ore prima di
      poter chiedere di nuovo dopo un rifiuto, giorni in cui resta un tentativo o un rifiuto */
-  legamiMax: 1000, legamiChiamata: 200, legamiBoard: 25, legamiAvvisa: 15, avvisiMax: 200, richiesteGiorno: 30, richiediOre: 24, richiesteGiorni: 90
+  legamiMax: 1000, legamiChiamata: 200, legamiBoard: 25, legamiAvvisa: 15, avvisiMax: 200, richiesteGiorno: 30, richiediOre: 24, richiesteGiorni: 90,
+  /* assistente: caratteri della richiesta e del contenuto mandato, durata massima di una risposta, ogni quanto un segno di vita a chi aspetta,
+     giorni in cui restano i contatori dei consumi */
+  richiestaMax: 4000, contenutoMax: 150000, assistenteMs: 240000, battitoMs: 10000, usoGiorni: 400
 };
+/* assistente: valori di partenza, che il master può cambiare. Tetti in USD: al giorno e al mese per persona, al mese in tutto */
+const ASSISTENTE = { attivo: true, modello: 'claude-opus-5-6', giorno: 1, mese: 10, totale: 80 };
+const SOGLIE = [50, 80, 100];
 /* tetti giornalieri delle email (il piano gratuito di Brevo ne concede 300 al giorno). email: tutte; nuove: codici verso indirizzi senza conto;
    note: codici verso indirizzi con un conto (senza tetto proprio); rete: codici chiesti da una stessa rete; inviti e avvisi (di cambio password):
    quote proprie dentro il totale, che non possono superare.
@@ -46,7 +53,7 @@ const livello = (r) => RUOLI.indexOf(r);
 const grado = (col) => 'CASE ' + col + ' WHEN \'admin\' THEN 2 WHEN \'editor\' THEN 1 ELSE 0 END';
 const EMAIL_OK = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const CHIAVE_OK = /^[0-9a-f]{64}$/;
-const STATO = { accesso: 401, credenziali: 401, permesso: 403, origine: 403, assente: 404, attesa: 429, peso: 413, config: 503, riprova: 503, cestino: 409, esiste: 409, spenta: 409 };
+const STATO = { accesso: 401, credenziali: 401, permesso: 403, origine: 403, assente: 404, attesa: 429, peso: 413, config: 503, riprova: 503, cestino: 409, esiste: 409, spenta: 409, tetto: 429, occupato: 409, consenso: 403, conferma: 400 };
 
 class Err extends Error { constructor(codice, msg, extra) { super(msg); this.codice = codice; Object.assign(this, extra || {}); } }
 
@@ -503,6 +510,48 @@ function gruppiDi(legami) {
 }
 const meno = (a, b) => livello(a) <= livello(b) ? a : b;
 
+/* ---------- assistente: conti e tetti ---------- */
+/* i costi sono interi, in milionesimi di USD; alle app arrivano in USD. I giorni e i mesi sono quelli del server (UTC) */
+const usd = (micro) => micro / 1e6;
+const SOMMA_USO = 'ON CONFLICT(giorno, utente, app, modello) DO UPDATE SET richieste = richieste + excluded.richieste, entrata = entrata + excluded.entrata, uscita = uscita + excluded.uscita, costo = costo + excluded.costo';
+const scriviImp = (env, k, v, chi) => fai(env, 'INSERT INTO impostazioni (chiave, v, chi, il) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(chiave) DO UPDATE SET v = ?2, chi = ?3, il = ?4', k, v, chi, ora());
+async function impostazioni(env) { const r = await uno(env, 'SELECT v FROM impostazioni WHERE chiave = \'assistente\''), v = r ? JSON.parse(r.v) : {}; return Object.assign({}, ASSISTENTE, v, ha(MODELLI, v.modello || '') ? {} : { modello: ASSISTENTE.modello }); }
+/* quanto ha speso una persona oggi e nel mese, e quanto tutta la piattaforma nel mese */
+async function speso(env, utente) {
+  const g = ora().slice(0, 10), m = g.slice(0, 7) + '-01';
+  return uno(env, 'SELECT COALESCE(SUM(CASE WHEN utente = ?1 AND giorno = ?2 THEN costo END), 0) AS giorno, COALESCE(SUM(CASE WHEN utente = ?1 THEN costo END), 0) AS mese, COALESCE(SUM(costo), 0) AS totale FROM uso WHERE giorno >= ?3', utente, g, m);
+}
+/* quale tetto ferma la persona: '' nessuno. Il master non ha tetti */
+const pieno = (imp, s, capo) => capo ? '' : usd(s.totale) >= imp.totale ? 'totale' : usd(s.mese) >= imp.mese ? 'mese' : usd(s.giorno) >= imp.giorno ? 'giorno' : '';
+const PIENO = { totale: 'L\'assistente ha raggiunto il tetto di spesa del mese per tutti: torna disponibile il primo del mese prossimo', mese: 'Hai raggiunto il tuo tetto di spesa del mese: l\'assistente torna disponibile il primo del mese prossimo', giorno: 'Hai raggiunto il tuo tetto di spesa di oggi: l\'assistente torna disponibile domani' };
+const soglia = (imp, s) => SOGLIE.filter((x) => usd(s.totale) >= imp.totale * x / 100).pop() || 0;
+/* a 50, 80 e 100 per cento del tetto complessivo il master riceve un'email, una volta per soglia e per mese; lo vede anche nella pagina dei consumi */
+async function avvisaSoglia(env) {
+  const imp = await impostazioni(env), s = await speso(env, ''), x = soglia(imp, s), mese = ora().slice(0, 7); if (!x) return null;
+  const r = await uno(env, 'INSERT INTO impostazioni (chiave, v, chi, il) VALUES (?1, ?2, \'\', ?3) ON CONFLICT(chiave) DO UPDATE SET v = ?2, il = ?3 WHERE CAST(v AS INTEGER) < ?4 RETURNING v', 'avviso|' + mese, String(x), ora(), x);
+  if (!r || env.EMAIL_PROVA === '1' || !env.BREVO_API_KEY) return r ? x : null;
+  const it = (n) => n.toFixed(2).replace('.', ','), frase = 'Questo mese l\'assistente di iris e zeno ha speso ' + it(usd(s.totale)) + ' USD, il ' + x + '% o più del tetto di ' + it(imp.totale) + ' USD.' + (x === 100 ? ' Fino al mese prossimo è fermo per tutti, tranne che per chi gestisce la piattaforma.' : ''), coda = 'Consumi e tetti sono in "Gestione piattaforma", scheda "Assistente".';
+  for (const a of String(env.MASTER || '').split(',').map((v) => v.trim()).filter(Boolean)) {
+    try { await spedisci(env, a, 'Assistente: raggiunto il ' + x + '% del tetto del mese', { html: pagina('<tr><td style="padding:8px 28px;font-size:15px;line-height:1.5">' + frase + '</td></tr><tr><td style="padding:8px 28px 24px;font-size:14px;line-height:1.5;color:#5E6C76">' + coda + '</td></tr>', mittente(env)), txt: 'nautargo - ' + frase + '\n\n' + coda + '\n\nEmail automatica inviata da ' + mittente(env) + ': non rispondere.' }, 'soglia'); } catch (e) { if (!(e instanceof Err)) console.error('soglia', e && e.name); }
+  }
+  return x;
+}
+/* l'oggetto dell'assistente di una persona */
+const aiuto = (env, id) => { const g = env.GIURISDIZIONE, ns = g && g !== 'no' ? env.AIUTO.jurisdiction(g) : env.AIUTO; return ns.get(ns.idFromName(id)); };
+/* una richiesta all'assistente: qui si controllano persona, ruolo, attivazione e misura; tetti e conto li tiene l'oggetto della persona.
+   La risposta è un flusso di righe JSON: { t: 'battito' }, { t: 'avanti', n }, e alla fine { t: 'fine', r } oppure { t: 'errore', codice, messaggio } */
+async function assistente(c, corpo) {
+  const u = await devoEssere(c), k = stringa(corpo.compito), x = ha(COMPITI, k) ? COMPITI[k] : null, richiesta = stringa(corpo.richiesta).trim(), contenuto = corpo.contenuto;
+  if (!x || !contenuto || typeof contenuto !== 'object') throw new Err('richiesta', 'Richiesta non valida');
+  const { d } = await (x.ruolo === 'lettore' ? serve : scrive)(c, stringa(corpo.doc), x.ruolo); if (d.app !== x.app) throw new Err('richiesta', 'Richiesta non valida');
+  if (richiesta.length > CFG.richiestaMax) throw new Err('peso', 'La richiesta è troppo lunga: al massimo ' + CFG.richiestaMax + ' caratteri');
+  if (JSON.stringify(contenuto).length > CFG.contenutoMax) throw new Err('peso', 'Il contenuto è troppo per una sola richiesta: selezionane una parte');
+  const imp = await impostazioni(c.env); if (!c.env.ANTHROPIC_API_KEY || !imp.attivo) throw new Err('config', 'L\'assistente non è attivo su questa piattaforma');
+  if (!(await uno(c.env, 'SELECT il FROM consensi WHERE utente = ?', u.id))) throw new Err('consenso', 'Prima di usare l\'assistente va attivato');
+  const oggi = /^\d{4}-\d{2}-\d{2}$/.test(stringa(corpo.oggi)) ? corpo.oggi : ora().slice(0, 10), modello = ha(MODELLI, stringa(corpo.modello)) ? corpo.modello : imp.modello;
+  return aiuto(c.env, u.id).fetch('https://assistente/', { method: 'POST', body: JSON.stringify({ utente: u.id, capo: !!u.master, app: d.app, compito: k, modello, richiesta, contenuto, oggi }) });
+}
+
 const API = {
   /* accesso con la password: un solo errore per conto inesistente, conto senza password e password sbagliata */
   'accesso.entra': async (c, email, chiave, resta) => {
@@ -621,6 +670,8 @@ const API = {
       DB.prepare('DELETE FROM membri WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM contatti WHERE proprietario = ?').bind(u.id),
       DB.prepare('DELETE FROM viste WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(await chiaveTentativi(u.email)),
       DB.prepare('DELETE FROM nomi_gruppi WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM avvisi_ignorati WHERE utente = ?1 OR persona = ?1').bind(u.id), DB.prepare('DELETE FROM richieste WHERE utente = ?').bind(u.id),
+      /* i consumi dell'assistente restano nei totali della piattaforma, senza più dire di chi erano */
+      DB.prepare('INSERT INTO uso (giorno, utente, app, modello, richieste, entrata, uscita, costo) SELECT giorno, \'\', app, modello, richieste, entrata, uscita, costo FROM uso WHERE utente = ? ' + SOMMA_USO).bind(u.id), DB.prepare('DELETE FROM uso WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM consensi WHERE utente = ?').bind(u.id),
       DB.prepare('DELETE FROM codici WHERE email = ?').bind(await chiaveCodice(c, u.email)), DB.prepare('DELETE FROM profili WHERE id = ?').bind(u.id)
     ]);
     await chiudi(c.env, 'utente = ?1', u.id);
@@ -1109,6 +1160,45 @@ const API = {
       await mettiMembro(c.env, d.id, persona, ruolo).run(); await annota(c.env, d.id, u, veste, 'invita', 'Richiesta di accesso di ' + chiama(p) + ' accettata, come ' + NOME_RUOLO[ruolo]); await ruoliCambiati(c, d.id); await avvisaLegati(c, d.id);
     }
     await avvisaDoc(c, [d.id], 'richieste');
+  },
+  /* ---------- assistente ---------- */
+  /* ciò che serve al pannello: se è acceso, se la persona lo ha attivato, i modelli, quanto ha speso e se un tetto lo ferma */
+  'assistente.stato': async (c) => {
+    const u = await devoEssere(c), imp = await impostazioni(c.env), s = await speso(c.env, u.id), si = await uno(c.env, 'SELECT il FROM consensi WHERE utente = ?', u.id);
+    return Object.assign({
+      acceso: !!c.env.ANTHROPIC_API_KEY && imp.attivo, consenso: !!si, modello: imp.modello, modelli: Object.keys(MODELLI).map((id) => ({ id, nome: MODELLI[id].nome, nota: MODELLI[id].nota })),
+      giorno: { speso: usd(s.giorno), tetto: imp.giorno }, mese: { speso: usd(s.mese), tetto: imp.mese }, pieno: pieno(imp, s, u.master)
+    }, u.master ? { master: true, soglia: soglia(imp, s) } : {});
+  },
+  'assistente.consenso': async (c, si) => {
+    const u = await devoEssere(c);
+    if (si) await fai(c.env, 'INSERT INTO consensi (utente, il) VALUES (?, ?) ON CONFLICT(utente) DO NOTHING', u.id, ora()); else await fai(c.env, 'DELETE FROM consensi WHERE utente = ?', u.id);
+  },
+  /* interrompe la richiesta in corso, se c'è, e risponde quando il turno è di nuovo libero e il conto è scritto: chiudere la connessione può non
+     bastare, perché qualcuno a metà strada può tenerla aperta */
+  'assistente.ferma': async (c) => {
+    const u = await devoEssere(c); await aiuto(c.env, u.id).fetch('https://assistente/ferma', { method: 'POST' });
+  },
+  /* pagina dei consumi, per il master: un mese alla volta, solo contatori */
+  'assistente.consumi': async (c, mese) => {
+    const u = await devoEssere(c); if (!u.master) throw new Err('permesso', 'Solo per chi gestisce la piattaforma');
+    const m = /^\d{4}-(0[1-9]|1[0-2])$/.test(mese) ? mese : ora().slice(0, 7), imp = await impostazioni(c.env), S = 'SUM(richieste) AS richieste, SUM(entrata) AS entrata, SUM(uscita) AS uscita, SUM(costo) AS costo FROM uso', DOVE = ' WHERE giorno >= ?1 AND giorno <= ?2 ';
+    const q = (sql) => c.env.DB.prepare(sql).bind(m + '-01', m + '-31'), r = await c.env.DB.batch([
+      q('SELECT ' + S + DOVE), q('SELECT giorno, ' + S + DOVE + 'GROUP BY giorno ORDER BY giorno'), q('SELECT x.*, p.nome, p.email FROM (SELECT utente AS id, ' + S + DOVE + 'GROUP BY utente) x LEFT JOIN profili p ON p.id = x.id ORDER BY x.costo DESC LIMIT 200'),
+      q('SELECT modello AS id, ' + S + DOVE + 'GROUP BY modello ORDER BY costo DESC'), q('SELECT app AS id, ' + S + DOVE + 'GROUP BY app ORDER BY costo DESC')
+    ]), voce = (x) => Object.assign({}, x, { richieste: x.richieste || 0, entrata: x.entrata || 0, uscita: x.uscita || 0, costo: usd(x.costo || 0) }), l = r.map((x) => x.results.map(voce)), questo = m === ora().slice(0, 7);
+    return { mese: m, chiave: !!c.env.ANTHROPIC_API_KEY, impostazioni: imp, modelli: Object.keys(MODELLI).map((id) => ({ id, nome: MODELLI[id].nome })), totale: l[0][0], giorni: l[1], persone: l[2].map((p) => Object.assign(p, { nome: p.id ? p.nome || '' : 'Conti eliminati', email: p.email || '' })), perModello: l[3], perApp: l[4], soglia: questo ? soglia(imp, { totale: Math.round(l[0][0].costo * 1e6) }) : 0 };
+  },
+  'assistente.imposta': async (c, dati) => {
+    const u = await devoEssere(c); if (!u.master) throw new Err('permesso', 'Solo per chi gestisce la piattaforma');
+    const imp = await impostazioni(c.env), n = Object.assign({}, imp);
+    if (typeof dati.attivo === 'boolean') n.attivo = dati.attivo;
+    if (dati.modello !== undefined) { if (typeof dati.modello !== 'string' || !ha(MODELLI, dati.modello)) throw new Err('valore', 'Modello sconosciuto'); n.modello = dati.modello; }
+    for (const k of ['giorno', 'mese', 'totale']) if (dati[k] !== undefined) { if (typeof dati[k] !== 'number' || !(dati[k] >= 0 && dati[k] <= 10000)) throw new Err('valore', 'Un tetto è un numero tra 0 e 10.000 USD'); n[k] = Math.round(dati[k] * 100) / 100; }
+    await scriviImp(c.env, 'assistente', JSON.stringify(n), u.id);
+    /* con un tetto nuovo le soglie ripartono: valgono come già segnalate solo quelle superate anche adesso, che il master sta guardando */
+    if (n.totale !== imp.totale) await scriviImp(c.env, 'avviso|' + ora().slice(0, 7), String(soglia(n, await speso(c.env, u.id))), u.id);
+    return n;
   }
 };
 
@@ -1133,7 +1223,7 @@ async function distruggi(env, d, traccia) {
    di un'ora (è la finestra del loro conto orario; qui spariscono anche le righe lasciate dal Worker della 0.6, che portavano l'indirizzo);
    errori di password più vecchi di un giorno; contatori dei giorni passati (e quelli della 0.6, che cominciano con una lettera); invii degli
    inviti più vecchi di 24 ore; registro e titolo dei documenti eliminati dal master da più di un anno;
-   richieste di accesso di chi intanto è entrato, e i tentativi e i rifiuti più vecchi di 90 giorni.
+   richieste di accesso di chi intanto è entrato, e i tentativi e i rifiuti più vecchi di 90 giorni; consumi dell'assistente e avvisi di soglia più vecchi di 400 giorni.
    Il registro dei documenti vivi si accorcia da solo a ogni riga nuova (annota) */
 async function pulizia(env) {
   const DB = env.DB, adesso = Date.now(), L = ' LIMIT ' + CFG.puliziaMax, vecchi = new Date(adesso - CFG.tracciaGiorni * 86400000).toISOString();
@@ -1147,7 +1237,9 @@ async function pulizia(env) {
     DB.prepare('DELETE FROM inviti_spediti WHERE il < ?' + L).bind(adesso - CFG.rinvioOre * 3600000),
     DB.prepare('DELETE FROM registro WHERE documento IN (SELECT documento FROM eliminati WHERE il < ?)' + L).bind(vecchi),
     DB.prepare('DELETE FROM eliminati WHERE il < ? AND documento NOT IN (SELECT documento FROM registro)' + L).bind(vecchi),
-    DB.prepare('DELETE FROM richieste WHERE (stato <> \'chiesta\' AND il < ?) OR EXISTS (SELECT 1 FROM membri m WHERE m.documento = richieste.documento AND m.utente = richieste.utente)' + L).bind(new Date(adesso - CFG.richiesteGiorni * 86400000).toISOString())
+    DB.prepare('DELETE FROM richieste WHERE (stato <> \'chiesta\' AND il < ?) OR EXISTS (SELECT 1 FROM membri m WHERE m.documento = richieste.documento AND m.utente = richieste.utente)' + L).bind(new Date(adesso - CFG.richiesteGiorni * 86400000).toISOString()),
+    DB.prepare('DELETE FROM uso WHERE giorno < ?' + L).bind(new Date(adesso - CFG.usoGiorni * 86400000).toISOString().slice(0, 10)),
+    DB.prepare('DELETE FROM impostazioni WHERE chiave LIKE \'avviso|%\' AND chiave < ?' + L).bind('avviso|' + new Date(adesso - CFG.usoGiorni * 86400000).toISOString().slice(0, 7))
   ]);
   return r.map((x) => x.meta.changes);
 }
@@ -1192,11 +1284,25 @@ const FORMA = {
     'zeno.carica': 't', 'zeno.applica': 'tl', 'zeno.mie': '', 'zeno.avanzamento': 't', 'zeno.importa': 'to', 'zeno.schede': 'tlt', 'zeno.viste': 't', 'zeno.salvaVista': 'o', 'zeno.eliminaVista': 't',
     'legami.crea': 'tttl', 'legami.togli': 'l', 'legami.documento': 't', 'legami.tutti': '', 'legami.nome': 'tt',
     'accessi.avvisi': 't', 'accessi.ignora': 'ttt', 'accessi.invita': 'ttt', 'accessi.chiedi': 't', 'accessi.segna': 't', 'accessi.richieste': 't', 'accessi.rispondi': 'ttt',
-    'iris.versioni': 't', 'iris.salvaVersione': 'txtb', 'iris.leggiVersione': 'tt', 'iris.commenti': 't', 'iris.commenta': 'txt', 'iris.aggiornaCommento': 'tto'
+    'iris.versioni': 't', 'iris.salvaVersione': 'txtb', 'iris.leggiVersione': 'tt', 'iris.commenti': 't', 'iris.commenta': 'txt', 'iris.aggiornaCommento': 'tto',
+    'assistente.stato': '', 'assistente.ferma': '', 'assistente.consenso': 'b', 'assistente.consumi': 't', 'assistente.imposta': 'o'
 };
 const ingresso = (f, a) => Array.from(FORMA[f] || '', (t, i) => TIPI[t](Array.isArray(a) ? a[i] : undefined));
 /* solo in modalità prova una chiamata può chiedere tetti giornalieri suoi (ridotti) e uno spazio suo in cui contarli */
 const provaDi = (p) => p && typeof p === 'object' ? { spazio: chiave(p.spazio) ? p.spazio : 'prova', tetti: p.tetti && typeof p.tetti === 'object' ? Object.fromEntries(Object.keys(TETTI).filter((k) => typeof p.tetti[k] === 'number' && p.tetti[k] >= 0).map((k) => [k, p.tetti[k]])) : null } : null;
+
+/* ciò che ogni chiamata porta con sé: il corpo, letto e misurato, e chi chiama. Restituisce [chiamata, corpo] */
+async function entrata(req, env, o) {
+  if ((+req.headers.get('content-length') || 0) > CFG.corpoMax) throw new Err('peso', 'Richiesta troppo grande');
+  const grezzo = await req.text(); if (grezzo.length > CFG.corpoMax) throw new Err('peso', 'Richiesta troppo grande');
+  /* la chiave __proto__ si scarta all'ingresso: copiata in un oggetto ne cambierebbe il prototipo */
+  let corpo; try { corpo = JSON.parse(grezzo, (k, v) => k === '__proto__' ? undefined : v); } catch (e) { throw new Err('richiesta', 'Richiesta non valida'); }
+  if (!corpo || typeof corpo !== 'object') throw new Err('richiesta', 'Richiesta non valida');
+  const aut = req.headers.get('Authorization') || '';
+  const c = { env, ip: req.headers.get('CF-Connecting-IP') || 'locale', app: typeof corpo.app === 'string' && ha(APP, corpo.app) ? corpo.app : null, tab: testo(corpo.tab, 40), token: aut.indexOf('Bearer ') === 0 ? aut.slice(7) : null, lettura: aut.indexOf('Lettura ') === 0 ? aut.slice(8) : null, origine: o, ua: req.headers.get('User-Agent'), prova: env.EMAIL_PROVA === '1' ? provaDi(corpo.prova) : null };
+  await frenoGenerale(c);
+  return [c, corpo];
+}
 
 export default {
   async fetch(req, env) {
@@ -1208,17 +1314,15 @@ export default {
       /* un browser dichiara sempre l'origine: se c'è, deve essere una di quelle ammesse */
       if (o && !ammessa) throw new Err('origine', 'Origine non consentita');
       if (url.pathname === '/rpc' && req.method === 'POST') {
-        if ((+req.headers.get('content-length') || 0) > CFG.corpoMax) throw new Err('peso', 'Richiesta troppo grande');
-        const grezzo = await req.text(); if (grezzo.length > CFG.corpoMax) throw new Err('peso', 'Richiesta troppo grande');
-        /* la chiave __proto__ si scarta all'ingresso: copiata in un oggetto ne cambierebbe il prototipo */
-        let corpo; try { corpo = JSON.parse(grezzo, (k, v) => k === '__proto__' ? undefined : v); } catch (e) { throw new Err('richiesta', 'Richiesta non valida'); }
-        const f = corpo && typeof corpo === 'object' && typeof corpo.f === 'string' && ha(API, corpo.f) ? corpo.f : null;
+        const [c, corpo] = await entrata(req, env, o);
+        const f = typeof corpo.f === 'string' && ha(API, corpo.f) ? corpo.f : null;
         if (!f) throw new Err('assente', 'Funzione sconosciuta');
-        const aut = req.headers.get('Authorization') || '';
-        const c = { env, ip: req.headers.get('CF-Connecting-IP') || 'locale', app: typeof corpo.app === 'string' && ha(APP, corpo.app) ? corpo.app : null, tab: testo(corpo.tab, 40), token: aut.indexOf('Bearer ') === 0 ? aut.slice(7) : null, lettura: aut.indexOf('Lettura ') === 0 ? aut.slice(8) : null, origine: o, ua: req.headers.get('User-Agent'), prova: env.EMAIL_PROVA === '1' ? provaDi(corpo.prova) : null };
-        await frenoGenerale(c);
         const r = await API[f](c, ...ingresso(f, corpo.a));
         return json({ r: r === undefined ? null : r });
+      }
+      if (url.pathname === '/assistente' && req.method === 'POST') {
+        const r = await assistente(...(await entrata(req, env, o)));
+        return new Response(r.body, { status: 200, headers: Object.assign({ 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' }, cors) });
       }
       if (url.pathname.indexOf('/ws/') === 0) return await socket(req, env, url);
       if (url.pathname === '/') return json({ servizio: 'nucleo', ok: true, ora: Date.now() });
@@ -1290,6 +1394,47 @@ function calcola(b) {
   const somma = (l) => ({ completati: l.filter((e) => el[e.id] === 100).length, totali: l.length, percentuale: l.length ? Math.round(l.reduce((s, e) => s + el[e.id], 0) / l.length) : 0 });
   const gruppi = {}; Object.values(b.gruppi).filter((g) => g && !g.eliminato && typeof g.id === 'string').forEach((g) => { gruppi[g.id] = somma(top.filter((e) => e.gruppo === g.id)); });
   return { colonnaStato: st ? st.id : null, fatte: Array.from(fatte), board: somma(top), gruppi, elementi: el };
+}
+
+/* ---------------------------------------------------------------------------------------------
+   Assistente: un oggetto per persona. Tiene una richiesta per volta, controlla i tetti subito prima di chiamare Claude e scrive il conto
+   appena la risposta finisce, si interrompe o fallisce. Non conserva nulla: né richieste né contenuti né risposte.
+   --------------------------------------------------------------------------------------------- */
+export class Assistente extends DurableObject {
+  async fetch(req) {
+    if (new URL(req.url).pathname === '/ferma') { const x = this.corso; if (x) { x.ferma.abort(); await Promise.race([x.finita, new Promise((ok) => setTimeout(ok, 5000))]); } return new Response('ok'); }
+    const dati = await req.json(), enc = new TextEncoder(), no = (codice, messaggio) => new Response(JSON.stringify({ t: 'errore', codice, messaggio }) + '\n');
+    if (this.occupato) return no('occupato', 'L\'assistente sta già lavorando a una tua richiesta: aspetta che finisca o interrompila');
+    this.occupato = true; const ferma = new AbortController(); let tardi = false, chiuso = false, battito, tempo;
+    try {
+      const x = pieno(await impostazioni(this.env), await speso(this.env, dati.utente), dati.capo);
+      if (x) { this.occupato = false; return no('tetto', PIENO[x]); }
+    } catch (e) { this.occupato = false; throw e; }
+    let finita; this.corso = { ferma, finita: new Promise((ok) => { finita = ok; }) };
+    const flusso = new ReadableStream({
+      start: (con) => {
+        const riga = (o) => { if (!chiuso) try { con.enqueue(enc.encode(JSON.stringify(o) + '\n')); } catch (e) { chiuso = true; } };
+        riga({ t: 'battito' }); battito = setInterval(() => riga({ t: 'battito' }), CFG.battitoMs); tempo = setTimeout(() => { tardi = true; ferma.abort(); }, CFG.assistenteMs);
+        let detto = 0; const avanti = (n) => { const t = Date.now(); if (t - detto > 300) { detto = t; riga({ t: 'avanti', n }); } };
+        this.ctx.waitUntil((async () => {
+          let e; try { e = await esegui(this.env, dati, { avanti, segnale: ferma.signal }); } catch (er) { console.error('assistente', er && er.name); e = { errore: ['servizio', 'L\'assistente non risponde in questo momento: riprova tra poco'], uso: null }; }
+          clearInterval(battito); clearTimeout(tempo);
+          try { await this.segna(dati, e.uso); } catch (er) { console.error('assistente conto', er && er.name); }
+          this.occupato = false; this.corso = null; finita();
+          if (e.errore) riga({ t: 'errore', codice: tardi ? 'tempo' : e.errore[0], messaggio: tardi ? 'La risposta ha richiesto troppo tempo: chiedi una cosa per volta o seleziona meno contenuto' : e.errore[1] }); else riga({ t: 'fine', r: e.r, costo: usd(e.uso.costo) });
+          if (!chiuso) { chiuso = true; try { con.close(); } catch (er) { /* già chiuso da chi leggeva */ } }
+        })());
+      },
+      /* chi aspettava ha chiuso o ha premuto Interrompi: si ferma anche Claude, e si segna ciò che è stato consumato */
+      cancel: () => { chiuso = true; ferma.abort(); }
+    });
+    return new Response(flusso);
+  }
+  async segna(d, uso) {
+    if (!uso || (!uso.costo && !uso.entrata)) return;
+    await fai(this.env, 'INSERT INTO uso (giorno, utente, app, modello, richieste, entrata, uscita, costo) VALUES (?, ?, ?, ?, 1, ?, ?, ?) ' + SOMMA_USO, ora().slice(0, 10), d.utente, d.app, d.modello, uso.entrata, uso.uscita, uso.costo);
+    await avvisaSoglia(this.env);
+  }
 }
 
 export class Documento extends DurableObject {

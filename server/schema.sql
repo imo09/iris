@@ -245,3 +245,32 @@ CREATE TABLE IF NOT EXISTS richieste (
   PRIMARY KEY (documento, utente)
 );
 CREATE INDEX IF NOT EXISTS richieste_utente ON richieste (utente);
+
+-- consumi dell'assistente: solo contatori, mai il testo delle richieste. Una riga per giorno, persona, app e modello. utente vuoto: conti eliminati.
+-- entrata e uscita in token, costo in milionesimi di USD
+CREATE TABLE IF NOT EXISTS uso (
+  giorno TEXT NOT NULL,
+  utente TEXT NOT NULL,
+  app TEXT NOT NULL,
+  modello TEXT NOT NULL,
+  richieste INTEGER NOT NULL DEFAULT 0,
+  entrata INTEGER NOT NULL DEFAULT 0,
+  uscita INTEGER NOT NULL DEFAULT 0,
+  costo INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (giorno, utente, app, modello)
+);
+CREATE INDEX IF NOT EXISTS uso_utente ON uso (utente, giorno);
+
+-- chi ha attivato l'assistente, e quando: senza questa riga nessun contenuto esce verso Anthropic
+CREATE TABLE IF NOT EXISTS consensi (
+  utente TEXT PRIMARY KEY,
+  il TEXT NOT NULL
+);
+
+-- impostazioni della piattaforma decise dal master. chiave "assistente": tetti, modello iniziale e interruttore; "avviso|AAAA-MM": soglia già segnalata
+CREATE TABLE IF NOT EXISTS impostazioni (
+  chiave TEXT PRIMARY KEY,
+  v TEXT NOT NULL,
+  chi TEXT NOT NULL,
+  il TEXT NOT NULL
+);

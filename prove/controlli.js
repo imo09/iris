@@ -40,8 +40,10 @@ try {
 } catch (e) { err.push('js/template.js non si carica fuori dal browser: ' + e.message); }
 /* 4) peso del codice proprio (senza vendor e font) */
 const propri = serviti.filter((f) => /\.(js|css|html)$/.test(f) && !f.startsWith('vendor/')), peso = (l, gz) => l.reduce((s, f) => s + (gz ? zlib.gzipSync(fs.readFileSync(path.join(R, f)), { level: 9 }).length : fs.statSync(path.join(R, f)).size), 0);
-const LIMITE_KB = 250, kb = peso(propri, true) / 1000;
-console.log('codice proprio: ' + num(peso(propri) / 1000) + ' kB, compresso ' + num(kb) + ' kB (limite ' + num(LIMITE_KB) + ' kB); librerie: ' + num(peso(serviti.filter((f) => f.startsWith('vendor/')), true) / 1000) + ' kB compresse');
+/* ciò che la pagina carica all'apertura ha un limite; i file su richiesta (modelli di zeno, simulazione, assistente) arrivano solo a chi li usa e si contano a parte */
+const RICHIESTA = ['nucleo/modelli.js', 'nucleo/assistente.js', 'nucleo/assistente.css', 'js/assistente.js', 'js/simula.js'].filter((f) => propri.includes(f)); RICHIESTA.filter((f) => inPagina.includes(f)).forEach((f) => err.push('dichiarato su richiesta ma caricato da index.html: ' + f));
+const LIMITE_KB = 250, LIMITE_RICHIESTA_KB = 50, kb = peso(propri.filter((f) => !RICHIESTA.includes(f)), true) / 1000, kbR = peso(RICHIESTA, true) / 1000; console.log('su richiesta: ' + num(kbR) + ' kB compressi (limite ' + num(LIMITE_RICHIESTA_KB) + ' kB)'); if (kbR > LIMITE_RICHIESTA_KB) err.push('file su richiesta oltre il limite: ' + num(kbR) + ' kB compressi');
+console.log('codice proprio all\'apertura: ' + num(peso(propri.filter((f) => !RICHIESTA.includes(f))) / 1000) + ' kB, compresso ' + num(kb) + ' kB (limite ' + num(LIMITE_KB) + ' kB); librerie: ' + num(peso(serviti.filter((f) => f.startsWith('vendor/')), true) / 1000) + ' kB compresse');
 if (kb > LIMITE_KB) err.push('codice proprio oltre il limite: ' + num(kb) + ' kB compressi');
 /* 5) dotazione comune (linee guida fabbrica): nome dello studio, versione da un'unica fonte, rimandi alla Guida */
 const propriTesti = serviti.filter((f) => /\.(js|css|html)$/.test(f) && !f.startsWith('vendor/'));

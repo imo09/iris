@@ -64,7 +64,9 @@
     }, [M]);
     nodiRef.current = nodi;
     const sel = useMemo(() => nodi.filter((n) => n.selected), [nodi]);
-    const selId = useMemo(() => sel.map((n) => n.id), [sel]);
+    const selId = useMemo(() => sel.map((n) => n.id), [sel]), selIdRef = useRef(selId); selIdRef.current = selId;
+    const [conAssistente, setConAssistente] = useState(false); useEffect(() => { let si = true; N.Shell.assistente().then((x) => { if (si) setConAssistente(x); }); return () => { si = false; }; }, []);
+    useEffect(() => { if (N.Assistente) N.Assistente.ambito(); }, [selId]); /* il pannello aperto segue la selezione */
     const selOgg = useMemo(() => sel.filter((n) => n.type !== 'ancora'), [sel]);
     const archiSel = useMemo(() => archi.filter((e) => e.selected), [archi]);
     const unArcoSel = archiSel.length === 1 && sel.length === 0;
@@ -593,6 +595,9 @@
     const vuota = !nodi.length;
     const striscia = !pres && !!zm && zn.legami.some((g) => (g.tipo === 'lavagna' || g.tipo === 'coppia') && g.lavagna.id === docId && !g.board.eliminato);
     const classeLav = 'lav' + (ed ? '' : ' sola') + (osp ? ' osp' : '') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '') + (striscia ? ' con-striscia' : '');
+    /* assistente: il pannello è del nucleo, qui c'è il pulsante e ciò che gli serve della lavagna */
+    const conAss = !osp && !pres && !voto && conAssistente;
+    const apriAss = (e) => N.Shell.apriAssistente(e.currentTarget, () => I.assistente({ M, m: zm, docId, info, ed, io, ids: () => selIdRef.current, centro, annulla: annullaSeUltima, mostra: (l) => { daSel.current = new Set(l); setTimeout(() => { rf.fitView({ nodes: l.map((id) => ({ id })), duration: I.dur(400), padding: 0.25, maxZoom: 1 }); }, 120); } }));
     porta.vai = vaiOggetto; porta.M = M; porta.ha = (id) => !!rf.getNode(id);
     return html`<${I.Ctx.Provider} value=${ctx}><${I.CtxVivo.Provider} value=${vivo}><div className=${classeLav} ref=${wrap} style=${seguito ? { '--col-seguito': seguito.colore } : undefined}
         onPointerDownCapture=${(e) => { if (seguito && !e.target.closest('.segui-pill')) fermaSegui(); penGiu(e); }} onPointerMove=${(e) => { muoviCursore(e); penMuovi(e); }} onPointerUp=${penSu} onPointerLeave=${() => pubblica('cursore', null)} onWheel=${() => { if (seguito) fermaSegui(); }}
@@ -641,6 +646,7 @@
         ${puoCommentare ? html`<button className=${'btn sm' + (pann === 'commenti' ? ' attivo' : '')} onClick=${() => { setPann(pann === 'commenti' ? null : 'commenti'); setFocus(null); }}><${Ico} n="chat" /><span className="solo-l">Commenti</span>${commenti.filter((x) => !x.risolto).length ? html`<span className="cnt">${commenti.filter((x) => !x.risolto).length}</span>` : null}</button>` : null}
         ${osp ? null : html`<button className=${'btn sm' + (pann === 'versioni' ? ' attivo' : '')} onClick=${() => setPann(pann === 'versioni' ? null : 'versioni')}><${Ico} n="clock" /><span className="solo-l">Versioni</span></button>`}
         ${ed && zm ? html`<button className="btn sm da-zeno" title="Inserisci da zeno" onClick=${daZeno}><span dangerouslySetInnerHTML=${{ __html: N.Insieme.marchio('zeno') }} /><span className="solo-l">Inserisci da zeno</span></button>` : null}
+        ${conAss ? html`<button className="btn sm con-ass" title="Assistente" onClick=${apriAss}><${Ico} n="spark" /><span className="solo-l">Assistente</span></button>` : null}
         <button className="btn sm" onClick=${avviaPres} title="Presenta"><${Ico} n="play" /><span className="solo-l">Presenta</span></button>
         ${puoEsportare ? html`<button className="btn sm" data-pop="" onClick=${menuEsporta}><${Ico} n="down" /><span className="solo-l">Esporta</span></button>` : null}
         <button className="ib0" data-pop="" title="Vista" aria-label="Vista" onClick=${menuVista}><${Ico} n="menu" /></button><${Info} id="lavagna" />

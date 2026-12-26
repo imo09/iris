@@ -2,12 +2,22 @@
 
 Lavagna collaborativa di nautargo, PWA statica pubblicata con GitHub Pages su `iris.nautargo.com`. Nessun passaggio di build: i file del repository sono quelli serviti.
 
-- `iris-piano-0.5.md`: piano consolidato della versione 0.5. `iris-zeno-handoff-0.5.md`: stato, misure, modifiche al nucleo e cose da fare fino alla 0.5. `iris-zeno-piano-0.7.md`: piano della 0.7 e delle versioni seguenti. `iris-zeno-handoff-0.8.md`: stato della 0.8.
+- `iris-piano-0.5.md`: piano consolidato della versione 0.5. `iris-zeno-handoff-0.5.md`: stato, misure, modifiche al nucleo e cose da fare fino alla 0.5. `iris-zeno-piano-0.7.md`: piano della 0.7 e delle versioni seguenti. `iris-zeno-handoff-0.8.md` e `iris-zeno-handoff-0.9.md`: stato della 0.8 e della 0.9.
 - `nucleo/`: guscio comune a zeno, identico nei due repository (accesso, impostazioni, condivisione, aiuto, stile, strato dati): si modifica qui e si copia in zeno.
 - `server/`: server comune di iris e zeno su Cloudflare (accesso con password o con codice via email, documenti, ruoli, inviti, lettura con il link, tempo reale); vedi `server/README.md`.
 - `versione.js`: l'unico punto in cui si scrivono nome, versione e `build`. `sw.js`: elenco dei file tenuti per l'uso senza rete, informativa compresa.
 - `privacy.html`: informativa sulla privacy, uguale nelle due app.
 - Sicurezza della pagina: `index.html` e `privacy.html` dichiarano la regola di sicurezza dei contenuti in un `meta`. Il divieto di mostrare l'app nella cornice di un altro sito (`frame-ancestors`) vale solo come intestazione del server, e GitHub Pages non permette di aggiungerne: per questo `nucleo/avvio.js` controlla `window.top` e dentro una cornice l'app non parte. `connect-src` ammette anche il server locale sulla porta 8787: serve allo sviluppo in locale e alle prove, che usano la pagina così com'è.
+
+## Novità della 0.9
+
+1. **Assistente**: dal pulsante "Assistente" si chiede a parole una proposta o un riassunto a Claude, un servizio di Anthropic. La risposta è una bozza con anteprima: cambia la lavagna solo chi preme "Applica", e si torna indietro con un solo Annulla.
+2. **Proposte**: flussi, mappe, colonne e griglie disposti dall'app; testi corretti, oggetti raggruppati per tema, collegati o rimessi in ordine, su tutta la lavagna o sulla selezione.
+3. **Azioni**: le cose da fare scritte sulla lavagna diventano attività in zeno. Con "Tieni collegati" nasce il riquadro "Azioni" con un post-it per attività.
+4. **Voce**: la richiesta si può dettare e correggere prima di mandarla.
+5. **Consumi**: tetti di spesa per persona e per tutti, modello iniziale, interruttore e consumi in "Gestione piattaforma".
+
+Il pannello è `nucleo/assistente.js`, uguale nelle due app; `js/assistente.js` legge la lavagna, controlla la proposta e calcola le posizioni. Sono file su richiesta: arrivano alla prima apertura. L'assistente c'è solo con il server, se il master lo tiene acceso e se il server ha la chiave delle API.
 
 ## Novità della 0.8
 
@@ -38,4 +48,5 @@ Dalla radice, con Playwright installato. Le prove del browser servono i file da 
 - `node prove/guscio.js` e `node prove/contrasti.js`: dotazione comune (avvio, accesso, profilo, condivisione, ruoli, lettura con il link, gestione della piattaforma, larghezze, salvataggio, versione nuova; contrasti dei due temi). Sono le stesse di zeno.
 - `node prove/nuvola.js`: con il server locale acceso (`cd server && npx wrangler dev`, vedi `server/README.md`); con un'altra porta `API=http://localhost:8788 node prove/nuvola.js`. Per le prove del passaggio tra le app serve una copia di zeno: `ZENO_DIR=<cartella di zeno>` (se manca vale `../zeno`).
 - `node prove/legami.js`: le due app insieme, con il server locale acceso e le sue origini 8123 e 8124 (`SENZA_SERVER=1` per il solo adattatore locale; `FOTO=<cartella>` salva le schermate delle prove fallite). Serve una copia di zeno in `../zeno` o in `ZENO_DIR`.
+- `node prove/assistente.js`: l'assistente nelle due app, con il server locale e il servizio finto accesi (`server/prove/finto-claude.mjs`: nessuna chiamata a pagamento). `PARTE=A` prova da sole le disposizioni, senza server; `API`, `FINTO`, `ZENO_DIR`, `SOLO`, `FOTO` come sopra.
 - Prove del server: `cd server && npm run prova`.
