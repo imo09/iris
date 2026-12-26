@@ -38,6 +38,7 @@ const ASSETS = [
   'nucleo/config.js',
   'nucleo/dati.js', 'nucleo/dati-nuvola.js',
   'nucleo/kv.js',
+  'nucleo/privacy.css',
   'nucleo/servizio.js',
   'nucleo/shell.js',
   'nucleo/stile.css',
