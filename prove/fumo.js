@@ -409,6 +409,175 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
     const c4 = await nuovoCtx(), q = await entra(c4, 'Admin', 'Nomi per la nuova app'), chiaro = await q.evaluate(() => getComputedStyle(document.querySelector('.react-flow__edge[data-id=c2] .react-flow__edge-path')).stroke); vero(lum(chiaro) < 0.2, 'nel tema chiaro resta inchiostro: ' + chiaro); await c3.close(); await c4.close();
   });
 
+  console.log('Ruoli e ospite sulla lavagna');
+  /* una lavagna per tutti, la retrospettiva: Simo titolare, Giulia Editor, Marco Lettore, più chi legge con un link, senza conto. Ci sono già
+     commenti di due persone, i risultati di una votazione e una scala di opinione con tre risposte; qui si aggiunge un allegato */
+  const co = await nuovoCtx(), RETRO = 'Retrospettiva di ottobre', am = await entra(co, 'Admin');
+  const codiceRetro = await am.evaluate(async () => {
+    const N = window.N, D = N.D, id = 'i5-retro', f = await D.file.carica(id, 'data:text/plain;base64,' + btoa('verbale di prova'), 'Verbale.txt', 'text/plain');
+    const x = await D.iris.apri(id); N.I.modello(x.doc, { senzaUndo: true }).scriviTutto({ oggetti: [{ id: 'all1', tipo: 'allegato', x: 700, y: -130, w: 260, h: 76, file: f.id, nome: 'Verbale.txt', mime: 'text/plain', dimensione: f.dimensione, z: 60 }] }); await new Promise((ok) => setTimeout(ok, 400)); x.chiudi();
+    return (await D.condivisione.linkLettura(id, 0)).codice;
+  });
+  await apri(am, RETRO); const gi = await entra(co, 'Editor', RETRO), ma = await entra(co, 'Lettore', RETRO);
+  /* chi legge con un link: una pagina senza conto. Ciò che manda sul canale della lavagna si annota, per controllare che non mandi nulla di sé */
+  const spia = (p) => p.addInitScript(() => { window.__bc = []; const P = BroadcastChannel.prototype, invia = P.postMessage; P.postMessage = function (m) { if (/^iris:/.test(this.name)) window.__bc.push(m && m.t === 'sv' ? 'sv:' + m.risposta : String(m && m.t)); return invia.call(this, m); }; });
+  const ospite = async (ctx, codice) => { const p = await A.pagina(ctx, errori); await spia(p); await p.goto(A.URL + '#/leggi/' + codice); await p.waitForSelector('.lav .react-flow__node', { timeout: 20000 }); await p.waitForFunction(() => !document.getElementById('avvio')); await p.waitForTimeout(300); return p; };
+  const os = await ospite(co, codiceRetro);
+  const testi = (p, sel) => p.evaluate((s) => Array.from(document.querySelectorAll(s)).filter((b) => !b.closest('.pres-lav, .tpanel') && !b.classList.contains('ibtn') && b.offsetParent !== null).map((b) => (b.getAttribute('aria-label') || b.title || b.innerText).replace(/[\s\d]+$/, '').trim()).join(','), sel);
+  const vuoto = (p) => p.evaluate(() => { const r = document.querySelector('.lav .react-flow').getBoundingClientRect(); for (let y = r.bottom - 30; y > r.top + 70; y -= 30) for (let x = r.left + 130; x < r.right - 220; x += 50) { const e = document.elementFromPoint(x, y); if (e && e.classList.contains('react-flow__pane')) return { x, y }; } return null; });
+  const chiudiMenu = (p) => p.evaluate(() => window.N.UI.chiudiPop());
+  /* i comandi che una persona trova sulla lavagna: barre, menu contestuali, pannelli */
+  const comandi = async (p) => {
+    const c = {}, az = p.locator('.azlav'), chiudi = () => p.locator('.pann [aria-label=Chiudi]').click(); await p.keyboard.press('Escape');
+    c.strumenti = await p.locator('.strumenti').count(); c.barra = await testi(p, '.azlav button');
+    await clicNodo(p, 'p0_0'); await p.waitForSelector('.barra-ogg'); c.oggetto = await testi(p, '.barra-ogg button'); await p.waitForTimeout(350);
+    c.palliniPerCollegare = await p.evaluate(() => Array.from(document.querySelectorAll('.react-flow__node.selected .mh')).some((m) => getComputedStyle(m).opacity !== '0'));
+    await p.locator('.barra-ogg').getByRole('button', { name: 'Altro' }).click(); c.altro = await testi(p, '.pop .menu button'); await chiudiMenu(p);
+    await p.locator('.react-flow__node[data-id=p0_0]').click({ button: 'right', position: { x: 15, y: 15 } }); c.tastoDestro = await testi(p, '.pop .menu button'); await chiudiMenu(p);
+    const q = await vuoto(p); await p.mouse.click(q.x, q.y, { button: 'right' }); c.sulVuoto = await testi(p, '.pop .menu button'); await chiudiMenu(p);
+    await clicNodo(p, 'sc'); await p.waitForSelector('.barra-ogg'); c.azzeraRisposte = await p.locator('.barra-ogg .btn', { hasText: 'Azzera risposte' }).count(); await p.keyboard.press('Escape');
+    await az.locator('.btn', { hasText: /^Vot[ai]$/ }).click(); await p.waitForSelector('.pann'); c.voti = await testi(p, '.pann > button.btn'); await chiudi();
+    if (await az.locator('.btn', { hasText: 'Commenti' }).count()) { await az.locator('.btn', { hasText: 'Commenti' }).click(); await p.waitForSelector('.pcom'); c.eliminaCommenti = await p.locator('.pcom .pazioni .btn', { hasText: 'Elimina' }).count(); await chiudi(); } else c.eliminaCommenti = 'assente';
+    if (await az.locator('.btn', { hasText: 'Versioni' }).count()) { await az.locator('.btn', { hasText: 'Versioni' }).click(); await p.waitForSelector('.pann'); c.versioni = (await p.locator('.pann .btn', { hasText: 'Salva versione ora' }).count()) ? 'salva e ripristina' : 'solo elenco'; await chiudi(); } else c.versioni = 'assente';
+    c.scarica = await p.locator('.react-flow__node-allegato [title=Scarica]').count(); c.segniDeiCommenti = (await p.locator('.segni .ncom').count()) > 0;
+    return c;
+  };
+  const MENU_ED = 'Copia,Taglia,Incolla,Duplica,Seleziona simili,Raggruppa,Blocca,Primo piano,Sfondo,Commenta,Elimina', BARRA_ED = 'Timer,Reazioni,Vota,Commenti,Versioni,Presenta,Esporta,Vista';
+  const ATTESI = {
+    admin: { strumenti: 1, barra: BARRA_ED, oggetto: 'Colore,Testo,Commenta,Duplica,Elimina,Altro', altro: MENU_ED, tastoDestro: MENU_ED, sulVuoto: 'Seleziona tutto,Adatta allo schermo', azzeraRisposte: 1, voti: 'Nuova votazione,Azzera tutti i voti', eliminaCommenti: 2, versioni: 'salva e ripristina', scarica: 1, segniDeiCommenti: true, palliniPerCollegare: true },
+    editor: { strumenti: 1, barra: BARRA_ED, oggetto: 'Colore,Testo,Commenta,Duplica,Elimina,Altro', altro: MENU_ED, tastoDestro: MENU_ED, sulVuoto: 'Seleziona tutto,Adatta allo schermo', azzeraRisposte: 0, voti: 'Nuova votazione', eliminaCommenti: 0, versioni: 'salva e ripristina', scarica: 1, segniDeiCommenti: true, palliniPerCollegare: true },
+    lettore: { strumenti: 0, barra: 'Reazioni,Voti,Commenti,Versioni,Presenta,Esporta,Vista', oggetto: 'Commenta,Altro', altro: 'Copia,Seleziona simili,Commenta', tastoDestro: 'Copia,Seleziona simili,Commenta', sulVuoto: 'Seleziona tutto,Adatta allo schermo', azzeraRisposte: 0, voti: '', eliminaCommenti: 1, versioni: 'solo elenco', scarica: 1, segniDeiCommenti: true, palliniPerCollegare: false },
+    ospite: { strumenti: 0, barra: 'Voti,Presenta,Vista', oggetto: 'Altro', altro: 'Seleziona simili', tastoDestro: 'Seleziona simili', sulVuoto: 'Seleziona tutto,Adatta allo schermo', azzeraRisposte: 0, voti: '', eliminaCommenti: 'assente', versioni: 'assente', scarica: 0, segniDeiCommenti: false, palliniPerCollegare: false }
+  };
+  const confronta = (trovati, attesi, chi) => Object.keys(attesi).forEach((k) => uguali(trovati[k], attesi[k], chi + ', ' + k));
+  await prova('matrice dei comandi: Admin titolare, Editor, Lettore e ospite trovano ciascuno i suoi, e solo quelli', async () => {
+    uguali(await am.evaluate(() => { const P = N.Shell.permessi(); return [P.ruolo, P.titolare, P.admin].join(); }), 'admin,true,true', 'Simo è Admin e titolare');
+    confronta(await comandi(am), ATTESI.admin, 'Admin titolare'); confronta(await comandi(gi), ATTESI.editor, 'Editor'); confronta(await comandi(ma), ATTESI.lettore, 'Lettore'); confronta(await comandi(os), ATTESI.ospite, 'ospite');
+    uguali(await os.evaluate(() => [N.Shell.utente, N.Shell.permessi().ruolo, !!N.Shell.ospite].join()), ',ospite,true', 'chi legge con il link non ha un conto');
+  });
+  await prova('Admin non titolare: fa ciò che prima faceva solo il proprietario (commenti altrui, voti, risposte)', async () => {
+    await am.evaluate(() => N.D.condivisione.cambiaRuolo('i5-retro', 'p-giulia', 'admin')); await attendi(() => gi.evaluate(() => !!N.Shell.doc && N.Shell.doc.ruolo === 'admin' && !!document.querySelector('.lav .react-flow__node')), 'Giulia è Admin', 15000); await gi.waitForTimeout(600);
+    uguali(await gi.evaluate(() => { const P = N.Shell.permessi(); return [P.admin, P.titolare].join(); }), 'true,false', 'Admin senza il contrassegno di titolare'); confronta(await comandi(gi), ATTESI.admin, 'Admin non titolare');
+    /* le risposte della scala: azzerate e rimesse con Annulla */
+    await clicNodo(gi, 'sc'); const conta = () => gi.locator('.react-flow__node[data-id=sc] .sc-av').count(), k = await conta(); vero(k >= 3, 'risposte di esempio: ' + k);
+    await gi.locator('.barra-ogg .btn', { hasText: 'Azzera risposte' }).click(); await attendi(async () => (await conta()) === 0 && (await am.locator('.react-flow__node[data-id=sc] .sc-av').count()) === 0, 'risposte azzerate per tutti');
+    await gi.locator('#toasts .toast', { hasText: 'risposte azzerate' }).locator('.tbtn').click(); await attendi(async () => (await conta()) === k, 'risposte tornate'); await gi.keyboard.press('Escape');
+    /* il commento di un altro: eliminato e recuperato */
+    await gi.locator('.azlav .btn', { hasText: 'Commenti' }).click(); await gi.waitForSelector('.pcom'); const n0 = await gi.locator('.pcom').count(); await gi.locator('.pcom', { hasText: 'Marco' }).locator('.pazioni .btn', { hasText: 'Elimina' }).click();
+    await attendi(async () => (await gi.locator('.pcom').count()) === n0 - 1, 'commento di Marco eliminato'); await gi.locator('#toasts .toast', { hasText: 'Commento eliminato' }).locator('.tbtn').click(); await attendi(async () => (await gi.locator('.pcom').count()) === n0, 'commento tornato'); await gi.locator('.pann [aria-label=Chiudi]').click();
+    /* i voti: "Azzera tutti i voti" chiede conferma e li toglie; poi tornano con i dati di partenza */
+    const voti = () => gi.evaluate(async () => { const x = await N.D.iris.apri('i5-retro'), n = Object.keys(N.I.modello(x.doc, { senzaUndo: true }).tutto().voti).length; x.chiudi(); return n; }), v0 = await voti(), salvati = await gi.evaluate(async () => { const x = await N.D.iris.apri('i5-retro'), v = N.I.modello(x.doc, { senzaUndo: true }).tutto().voti; x.chiudi(); return v; }); vero(v0 > 3, 'voti di esempio: ' + v0);
+    await gi.locator('.azlav .btn', { hasText: /^Vota$/ }).click(); await gi.locator('.pann .btn', { hasText: 'Azzera tutti i voti' }).click(); await gi.locator('.modale [data-si]').click(); await attendi(async () => (await voti()) === 0, 'voti azzerati'); await gi.locator('.pann [aria-label=Chiudi]').click();
+    await gi.evaluate(async (v) => { const x = await N.D.iris.apri('i5-retro'); N.I.modello(x.doc, { senzaUndo: true }).scriviTutto({ voti: v }); await new Promise((ok) => setTimeout(ok, 300)); x.chiudi(); }, salvati);
+    /* tornata Editor, i comandi degli Admin spariscono */
+    await am.evaluate(() => N.D.condivisione.cambiaRuolo('i5-retro', 'p-giulia', 'editor')); await attendi(() => gi.evaluate(() => !!N.Shell.doc && N.Shell.doc.ruolo === 'editor' && !!document.querySelector('.lav .react-flow__node')), 'Giulia è di nuovo Editor', 15000); await gi.waitForTimeout(600);
+    await clicNodo(gi, 'sc'); await gi.waitForSelector('.barra-ogg'); uguali(await gi.locator('.barra-ogg .btn', { hasText: 'Azzera risposte' }).count(), 0, '"Azzera risposte" per un Editor'); await gi.keyboard.press('Escape');
+  });
+  /* i gesti che creano o tolgono oggetti: doppio clic sul vuoto, tasto N, incolla, trascina e rilascia, Canc. Per ogni gesto, di quanto cambiano gli oggetti */
+  const gesti = async (p) => {
+    const n0 = await nodi(p), q = await vuoto(p), d = []; let prima = n0;
+    const passo = async (fn) => { await fn(); await p.waitForTimeout(300); if (await p.locator('textarea.tmod').count()) { await p.keyboard.press('Control+Enter'); await p.waitForTimeout(150); } const ora = await nodi(p); d.push(ora - prima); prima = ora; };
+    await p.keyboard.press('Escape'); await passo(() => p.mouse.dblclick(q.x, q.y)); await p.keyboard.press('Escape'); await passo(() => p.keyboard.press('n')); await p.keyboard.press('Escape');
+    await passo(() => p.evaluate(() => { const dt = new DataTransfer(); dt.setData('text/plain', 'Idea incollata'); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }));
+    await passo(() => p.evaluate(() => { const dt = new DataTransfer(); dt.setData('iris/strumento', 'postit'); const l = document.querySelector('.lav'), r = l.getBoundingClientRect(); ['dragover', 'drop'].forEach((t) => l.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.left + 320, clientY: r.top + 330 }))); }));
+    await p.keyboard.press('Escape'); await passo(async () => { await clicNodo(p, 'p0_1'); await p.keyboard.press('Delete'); }); await p.keyboard.press('Escape');
+    return d.join();
+  };
+  await prova('gesti e scorciatoie: chi modifica crea ed elimina; Lettore e ospite no (doppio clic, tasto N, incolla, trascina e rilascia, Canc)', async () => {
+    const n0 = await nodi(am); uguali(await gesti(am), '1,1,1,1,-1', 'Admin: i gesti funzionano'); for (let i = 0; i < 5; i++) { await am.keyboard.press('Control+z'); await am.waitForTimeout(150); } uguali(await nodi(am), n0, 'tutto annullato');
+    uguali(await gesti(ma), '0,0,0,0,0', 'Lettore'); uguali(await gesti(os), '0,0,0,0,0', 'ospite'); uguali(await nodi(os), n0, 'la lavagna dell\'ospite è quella di tutti');
+    /* copia: il Lettore sì (per lui è esportare), l'ospite no, né con la tastiera né con l'evento del browser */
+    const appunti = (p) => p.evaluate(() => localStorage.getItem('iris:appunti')), a0 = await appunti(os);
+    await clicNodo(os, 'p0_0'); await os.keyboard.press('Control+c'); await os.evaluate(() => document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }))); await os.waitForTimeout(300);
+    uguali(await appunti(os), a0, 'appunti di iris dopo la copia dell\'ospite'); vero(!/Copiato/.test(await avvisi(os)), 'l\'ospite ha copiato'); await os.keyboard.press('Escape');
+    await clicNodo(ma, 'p0_0'); await ma.evaluate(() => document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }))); await attendi(async () => /Copiato/.test(await avvisi(ma)), 'il Lettore copia'); await ma.keyboard.press('Escape'); await ma.evaluate(() => localStorage.removeItem('iris:appunti'));
+  });
+  await prova('ospite: guarda dal vivo, vede cursori, selezioni e nomi degli altri (mai le email), si muove, cerca e presenta per sé; agli altri non mostra nulla di sé', async () => {
+    /* ciò che vede: il cursore e la selezione di Simo con il nome, le sue modifiche appena le fa */
+    await am.keyboard.press('Escape'); const q = await vuoto(am); await am.mouse.move(q.x, q.y); await am.mouse.move(q.x + 20, q.y + 10); await attendi(async () => (await os.locator('.cursore span', { hasText: 'Simo' }).count()) === 1, 'cursore di Simo con il nome');
+    await clicNodo(am, 'p0_0'); await attendi(async () => (await os.locator('.sel-altro span', { hasText: 'Simo' }).count()) === 1, 'selezione di Simo'); await am.keyboard.press('Escape');
+    await am.keyboard.press('n'); await am.waitForSelector('textarea.tmod'); await am.keyboard.type('Arriva a chi legge'); await am.keyboard.press('Control+Enter'); await attendi(async () => (await os.locator('.postit', { hasText: 'Arriva a chi legge' }).count()) === 1, 'la modifica arriva all\'ospite'); await am.keyboard.press('Control+z'); await attendi(async () => (await os.locator('.postit', { hasText: 'Arriva a chi legge' }).count()) === 0, 'anche l\'annullamento');
+    uguali(await os.locator('.pres-lav .pav-l').count(), 3, 'le tre persone presenti'); uguali(await os.locator('.pres-lav .pav-l.io').count(), 0, 'nessun avatar proprio');
+    await os.getByRole('button', { name: 'Vista' }).click(); uguali(await os.locator('.pop .menu button', { hasText: 'Simula collaboratori' }).count(), 0, 'simulazione offerta all\'ospite'); await os.getByText('Mostra gli autori dei post-it').click(); await attendi(async () => (await os.locator('.postit .autore').count()) > 5, 'autori dei post-it');
+    uguali(Array.from(new Set(await os.locator('.postit .autore').allInnerTexts())).sort().join(), 'Giulia,Marco,Simo', 'nomi degli autori'); await os.evaluate(() => window.N.I.salvaPref('autori', false));
+    const dati = await os.evaluate(() => ({ email: Object.values(N.Shell.persone).filter((x) => x.email).length, persone: Object.keys(N.Shell.persone).length, testo: document.body.innerText, attributi: Array.from(document.querySelectorAll('.guscio [title], .guscio [aria-label]')).map((e) => (e.title || '') + (e.getAttribute('aria-label') || '')).join(' ') }));
+    uguali(dati.email + ',' + dati.persone, '0,3', 'nomi e immagini dei collaboratori, senza email'); vero(!/@/.test(dati.testo) && !/@/.test(dati.attributi), 'un indirizzo email a schermo');
+    /* ciò che fa: zoom, ricerca, presentazione; e ciò che gli altri vedono di lui: niente */
+    const visti = () => am.evaluate(() => ({ nomi: Array.from(document.querySelectorAll('.lav .cursore span, .lav .sel-altro span')).map((e) => e.textContent), avatar: document.querySelectorAll('.pres-lav .pav-l').length, pillole: document.querySelectorAll('.segui-pill').length })), prima = await visti();
+    const zoom = () => os.locator('.barra-zoom .pct').innerText(), z0 = await zoom(); await os.getByRole('button', { name: 'Ingrandisci lo zoom' }).click(); await attendi(async () => (await zoom()) !== z0, 'zoom'); await os.keyboard.press('Shift+1'); await os.waitForTimeout(400);
+    const r = await os.locator('.lav').boundingBox(); await os.mouse.move(r.x + 300, r.y + 300); await os.mouse.move(r.x + 420, r.y + 360, { steps: 4 }); await clicNodo(os, 'p1_0'); await os.waitForSelector('.barra-ogg');
+    await os.keyboard.press('Control+f'); await os.fill('.pann input[type=search]', 'email'); await attendi(async () => (await os.locator('.pann .pvoto').count()) >= 1, 'risultati della ricerca'); await os.locator('.pann .pvoto').first().click(); await os.locator('.pann [aria-label=Chiudi]').click();
+    await os.locator('.azlav [title=Presenta]').click(); await os.waitForSelector('.bpres'); await os.keyboard.press('ArrowRight'); await os.waitForTimeout(500); vero(/^2 \//.test((await os.locator('.bpres b').innerText()).trim()), 'seconda cornice');
+    const dopo = await visti(); uguali(dopo.pillole, 0, 'agli altri compare "sta presentando"'); uguali(dopo.avatar, 3, 'avatar presenti per Simo: lui, Giulia e Marco'); vero(dopo.nomi.every((t) => /^(Giulia|Marco)/.test(t)), 'cursori e selezioni visti da Simo: ' + dopo.nomi.join(' | ')); uguali(dopo.nomi.length, prima.nomi.length, 'un cursore o una selezione in più');
+    await os.keyboard.press('Escape'); await attendi(async () => (await os.locator('.bpres').count()) === 0, 'fine della presentazione'); await os.keyboard.press('Escape');
+    uguali(await am.locator('#pres .chip.osp').count(), 1, 'nella barra di Simo: qualcuno legge con il link, senza nome');
+    /* sul canale della lavagna l'ospite ha solo chiesto: lo stato che gli manca e le presenze degli altri */
+    uguali(Array.from(new Set(await os.evaluate(() => window.__bc))).sort().join(), 'awq,sv:true', 'messaggi mandati dall\'ospite');
+  });
+  await prova('lettura spenta mentre l\'ospite guarda: la lavagna si chiude con garbo, con una schermata chiara', async () => {
+    await os.getByRole('button', { name: 'Vista' }).click(); await os.waitForSelector('.pop .menu'); await am.evaluate(() => N.D.condivisione.lettura('i5-retro', false));
+    await os.waitForSelector('.acard .apasso', { timeout: 15000 }); vero(/Questo link non vale più/.test(await os.locator('.acard').innerText()), 'schermata'); uguali(await os.locator('.lav, .pop, .iris-root').count(), 0, 'resti della lavagna'); uguali(await os.evaluate(() => !!N.Shell.ospite + ',' + N.D.ospite.codice), 'false,null', 'fuori dalla modalità ospite');
+    await am.evaluate(() => N.D.condivisione.lettura('i5-retro', true)); await os.reload(); await os.waitForSelector('.acard .apasso'); vero(/non vale più/.test(await os.locator('.acard').innerText()), 'riaccendere non fa tornare valido il link caduto'); await os.close();
+  });
+  await prova('l\'email non fa mai da nome: presenza, cursori e avatar, anche per chi non ha un nome', async () => {
+    const v = await am.evaluate(() => { const I = window.N.I; return [I.nomeBreve({ nome: 'Giulia Rinaldi', email: 'g@esempio.it' }), I.nomeBreve({ nome: '', email: 'mario.rossi@esempio.it' }), I.nomeBreve({ nome: 'tizio@esempio.it' }), I.nomeBreve({}), I.statoValido({ utente: { id: 'x', nome: 'caio@esempio.it' } }).utente.nome, I.statoValido({ utente: { id: 'x', nome: '@esempio.it' } }).utente.nome, I.persona('p-nessuno', 'Nome Dichiarato').nome, I.persona('p-nessuno').nome, I.persona('p-giulia', 'Altro').nome, /@/.test(JSON.stringify(I.persona('p-giulia')))].join('|'); });
+    uguali(v, 'Giulia|mario.rossi|tizio|Utente|caio|Utente|Nome Dichiarato|Utente|Giulia Rinaldi|false', 'nomi ricavati');
+    /* Marco resta senza nome: agli altri arriva la parte dell'indirizzo prima della chiocciola */
+    await am.evaluate(() => N.D._mutaTab('profili', (t) => { t['p-marco'].nome = ''; })); await ma.reload(); await ma.waitForSelector('.lav .react-flow__node', { timeout: 20000 }); await am.evaluate(async () => { N.Shell.persone = await N.D.profilo.leggi(); });
+    const r = await ma.locator('.lav').boundingBox(); await ma.mouse.move(r.x + 300, r.y + 300); await ma.mouse.move(r.x + 340, r.y + 330, { steps: 3 }); await attendi(async () => (await am.locator('.cursore span', { hasText: /^marco$/ }).count()) === 1, 'cursore di chi non ha un nome');
+    const scritte = await am.evaluate(() => Array.from(document.querySelectorAll('.lav .cursore span, .lav .pres-lav [title], .lav .pres-lav [aria-label], .lav .pres-lav .av')).map((e) => [e.textContent, e.title, e.getAttribute('aria-label')].join(' ')).join(' | ')); vero(!/@/.test(scritte) && /marco/.test(scritte), 'presenza vista da Simo: ' + scritte);
+    await am.evaluate(() => N.D._mutaTab('profili', (t) => { t['p-marco'].nome = 'Marco Ferri'; }));
+  });
+  await co.close();
+  await prova('ospite con il server, canale simulato: saluta con { t: "ciao", y }, chiede le presenze e non manda altro; un membro saluta con il suo identificativo', async () => {
+    const c2 = await nuovoCtx(), p = await entra(c2, 'Admin');
+    const x = await p.evaluate(async () => {
+      const N = window.N, L = window.IrisLib, Y = L.Y, AW = L.awareness, prima = N.Nuvola, bin = (tipo, d) => { const o = new Uint8Array(d.length + 1); o[0] = tipo; o.set(d, 1); return o; }, pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      const finto = () => { const asc = [], c = { aperto: false, inviati: [], invia(m) { c.inviati.push(m instanceof Uint8Array ? 'bin' + m[0] : JSON.stringify(m)); return true; }, on(f) { asc.push(f); return () => { /* */ }; }, chiudi() { /* */ }, dico(m) { if (m.t === 'aperto') c.aperto = true; if (m.t === 'chiuso') c.aperto = false; asc.slice().forEach((f) => f(m)); } }; return c; };
+      const altro = new Y.Doc(); N.I.modello(altro, { senzaUndo: true }).scriviTutto({ oggetti: [{ id: 'x1', tipo: 'postit', x: 0, y: 0, w: 160, h: 140, testo: 'Dal server' }] }); const stato = Y.encodeStateAsUpdate(altro), out = {};
+      try {
+        /* ospite */
+        let ch = finto(); N.Nuvola = { scarto: 0, canale: () => ch };
+        const doc = new Y.Doc(), aw = new AW.Awareness(doc); aw.setLocalState(null); const o = new N.IrisSync.ProviderNuvola(doc, 'i5-retro', aw, true, true), stati = [o.stato]; o.suStato((s) => stati.push(s));
+        ch.dico({ t: 'aperto' }); ch.dico({ t: 'bin', dati: bin(0, stato) }); ch.dico({ t: 'pronto', seq: 1, n: 1, ora: Date.now() }); out.arrivato = doc.getMap('oggetti').has('x1');
+        aw.setLocalState({ utente: { id: 'io', nome: 'Io' }, cursore: { x: 1, y: 2 } }); doc.getMap('oggetti').set('mio', 'x'); ch.dico({ t: 'awq' }); await pausa(250);
+        ch.dico({ t: 'chiuso' }); ch.dico({ t: 'aperto' }); ch.dico({ t: 'chiuso', codice: 4429 }); ch.dico({ t: 'aperto' }); ch.dico({ t: 'pronto', seq: 1, n: 0 }); o.chiudi(); await pausa(150);
+        out.ospite = ch.inviati.join(' '); out.stati = stati.join();
+        /* troppi ospiti, quando il canale non dice il codice: saluto senza risposta, canale che non riapre, link ancora valido */
+        ch = finto(); const d2 = new Y.Doc(), a2 = new AW.Awareness(d2); a2.setLocalState(null); const o2 = new N.IrisSync.ProviderNuvola(d2, 'i5-retro', a2, false, true); ch.dico({ t: 'aperto' }); ch.dico({ t: 'chiuso' }); out.subito = o2.stato; await pausa(5700); out.poi = o2.stato; ch.dico({ t: 'aperto' }); ch.dico({ t: 'pronto', seq: 0, n: 0 }); out.liberato = o2.stato; o2.chiudi();
+        /* connessione chiusa prima ancora che la lavagna si metta in ascolto (il canale è lo stesso della presenza): si riconosce lo stesso */
+        ch = finto(); const d5 = new Y.Doc(), a5 = new AW.Awareness(d5); a5.setLocalState(null); const o5 = new N.IrisSync.ProviderNuvola(d5, 'i5-retro', a5, false, true); await pausa(5700); out.muto = o5.stato + ' ' + ch.inviati.length; o5.chiudi();
+        /* collegamento caduto e ripreso in fretta, con il saluto ancora in corso: non è "troppi ospiti" */
+        ch = finto(); const d4 = new Y.Doc(), a4 = new AW.Awareness(d4); a4.setLocalState(null); const o4 = new N.IrisSync.ProviderNuvola(d4, 'i5-retro', a4, false, true); ch.dico({ t: 'aperto' }); ch.dico({ t: 'chiuso' }); await pausa(600); ch.dico({ t: 'aperto' }); await pausa(5400); out.ripreso = o4.stato; o4.chiudi();
+        /* un membro: saluta con il suo identificativo di presenza e manda il suo stato */
+        ch = finto(); const d3 = new Y.Doc(), a3 = new AW.Awareness(d3); a3.setLocalStateField('utente', { id: 'p-simo', nome: 'Simo' }); const m = new N.IrisSync.ProviderNuvola(d3, 'i5-retro', a3, true, false); ch.dico({ t: 'aperto' }); ch.dico({ t: 'pronto', seq: 0, n: 0 }); d3.getMap('oggetti').set('k', 'v'); await pausa(250); m.chiudi();
+        out.membro = ch.inviati.map((s) => s.replace(/"cid":\d+/, '"cid":N')).join(' ');
+      } finally { N.Nuvola = prima; }
+      return out;
+    });
+    uguali(x.arrivato, true, 'lo stato della lavagna arriva all\'ospite'); uguali(x.ospite, '{"t":"ciao","y":true} {"t":"awq"} {"t":"ciao","y":true} {"t":"ciao","y":true} {"t":"awq"}', 'messaggi dell\'ospite'); uguali(x.stati, 'collego,pronta,staccata,pieno,pronta', 'stati del collegamento');
+    uguali([x.subito, x.poi, x.liberato].join(), 'collego,pieno,pronta', 'troppi ospiti riconosciuti senza il codice, poi il posto si libera'); uguali(x.muto, 'pieno 0', 'canale chiuso prima dell\'ascolto'); uguali(x.ripreso, 'collego', 'una caduta ripresa in fretta non è "troppi ospiti"');
+    vero(/^\{"t":"ciao","cid":N,"y":true\}/.test(x.membro) && /bin1/.test(x.membro) && /bin0/.test(x.membro), 'messaggi di un membro: ' + x.membro); await c2.close();
+  });
+  await prova('ospite su telefono a 360 e tema scuro: comandi dentro lo schermo; collegamento in corso, troppi ospiti e collegamento interrotto si leggono a schermo', async () => {
+    const c3 = await nuovoCtx({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, colorScheme: 'dark' }), a3 = await entra(c3, 'Admin'), codice = await a3.evaluate(() => N.D.condivisione.linkLettura('i5-nomi', 0).then((o) => o.codice));
+    const p = await A.pagina(c3, errori); await p.goto(A.URL); await p.waitForSelector('.acard'); uguali(await p.evaluate(() => document.documentElement.dataset.tema), 'scuro', 'tema');
+    const dentro = async (sel, nome) => { const q = await p.locator(sel).first().boundingBox(); vero(q && q.x >= 0 && q.x + q.width <= 360.5 && q.y >= 0 && q.y + q.height <= 640.5, nome + ' fuori dallo schermo: ' + JSON.stringify(q)); return q; };
+    /* la lavagna si apre con un canale finto al posto del server, già aperto e in attesa della risposta al saluto: così si vedono gli stati che in prova non capitano */
+    await p.evaluate(() => { const N = window.N, asc = []; window.__inviati = []; window.__aperto = true; window.__dico = (m) => { if (m.t === 'aperto') window.__aperto = true; if (m.t === 'chiuso') window.__aperto = false; asc.slice().forEach((f) => f(m)); };
+      N.D.modo = 'nuvola'; N.Nuvola = { scarto: 0, canale: () => ({ get aperto() { return !!window.__aperto; }, invia(m) { window.__inviati.push(m instanceof Uint8Array ? 'bin' + m[0] : JSON.stringify(m)); return true; }, on(f) { asc.push(f); return () => { const i = asc.indexOf(f); if (i >= 0) asc.splice(i, 1); }; }, chiudi() { /* */ } }) }; });
+    await p.evaluate((c) => { location.hash = '#/leggi/' + c; }, codice); await p.waitForSelector('.lav .stato-osp.centro', { timeout: 15000 }); vero(/Collego la lavagna/.test(await p.locator('.stato-osp').innerText()), 'collegamento in corso'); uguali(await nodi(p), 0, 'senza il server l\'ospite non ha una copia'); uguali(await p.locator('.suggerimento').count(), 0, '"la lavagna è vuota" mostrato prima del collegamento');
+    await p.evaluate(() => window.__dico({ t: 'chiuso', codice: 4429 })); await attendi(async () => /Troppe persone stanno leggendo/.test(await p.locator('.stato-osp').innerText()), 'messaggio di troppi ospiti'); await dentro('.stato-osp', 'messaggio'); vero((await dentro('.stato-osp .btn', '"Riprova ora"')).height >= 30, 'pulsante basso');
+    await p.evaluate(() => { const N = window.N, Y = window.IrisLib.Y, d = new Y.Doc(); N.I.modello(d, { senzaUndo: true }).scriviTutto({ oggetti: [{ id: 'f1', tipo: 'cornice', x: 0, y: 0, w: 400, h: 300, testo: 'Dal server' }, { id: 'x1', tipo: 'postit', x: 40, y: 60, w: 160, h: 140, testo: 'Arrivato' }] }); const s = Y.encodeStateAsUpdate(d), b = new Uint8Array(s.length + 1); b.set(s, 1); window.__dico({ t: 'aperto' }); window.__dico({ t: 'bin', dati: b }); window.__dico({ t: 'pronto', seq: 1, n: 1 }); });
+    await p.waitForSelector('.react-flow__node'); uguali(await nodi(p), 2, 'la lavagna arriva appena c\'è posto'); uguali(await p.locator('.stato-osp').count(), 0, 'messaggio tolto');
+    await dentro('.azlav', 'barra delle azioni'); uguali(await testi(p, '.azlav button'), 'Presenta,Vista', 'comandi dell\'ospite'); vero(await p.evaluate(() => document.documentElement.scrollWidth) <= 360, 'la pagina scorre di lato');
+    await p.locator('.react-flow__node[data-id=x1]').tap(); await p.evaluate(() => window.__dico({ t: 'chiuso' })); await p.waitForSelector('.stato-osp:not(.centro)'); vero(/Collegamento interrotto/.test(await p.locator('.stato-osp').innerText()), 'collegamento interrotto'); const av = await dentro('.stato-osp', 'avviso del collegamento'), az = await p.locator('.azlav').boundingBox(), zo = await p.locator('.barra-zoom').boundingBox();
+    vero(av.y >= az.y + az.height - 1 && av.y + av.height <= zo.y + 1, 'l\'avviso copre le azioni o lo zoom: ' + JSON.stringify([av, az, zo])); uguali(await nodi(p), 2, 'ciò che c\'era resta a schermo');
+    await p.evaluate(() => { window.__dico({ t: 'aperto' }); window.__dico({ t: 'pronto', seq: 1, n: 0 }); }); await attendi(async () => (await p.locator('.stato-osp').count()) === 0, 'avviso tolto alla ripresa');
+    await p.locator('.azlav [title=Presenta]').tap(); await p.waitForSelector('.bpres'); await dentro('.bpres', 'barra della presentazione'); await p.locator('.bpres .btn', { hasText: 'Esci' }).tap();
+    uguali(Array.from(new Set(await p.evaluate(() => window.__inviati))).sort().join(' '), '{"t":"awq"} {"t":"ciao","y":true}', 'messaggi mandati dall\'ospite'); await c3.close();
+  });
+
   console.log('Sicurezza');
   const OSTILE = '"><img src=x onerror="window.__xss=1"><script>window.__xss=2</scr' + 'ipt>', JS = 'javascript:window.__xss=3';
   await prova('contenuti ostili nel documento: niente viene eseguito, niente esce verso altri indirizzi', async () => {
