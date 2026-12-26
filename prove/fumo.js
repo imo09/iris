@@ -303,6 +303,12 @@ const vero = (c, m) => { if (!c) throw new Error(m); };
   await prova('esporta PNG, PDF delle cornici e CSV dei post-it', async () => {
     for (const voce of ['Lavagna intera in PNG', 'Tutte le cornici in PDF, una per pagina', 'Post-it in CSV']) { await s.getByRole('button', { name: 'Esporta' }).click(); const [d] = await Promise.all([s.waitForEvent('download', { timeout: 30000 }), s.getByText(voce, { exact: true }).click()]); const nome = d.suggestedFilename(); vero(/\.(png|pdf|csv)$/.test(nome), 'file ' + nome); }
   });
+  await prova('CSV dei post-it: i testi che cominciano come una formula arrivano al foglio di calcolo come testo, i numeri restano numeri', async () => {
+    const csv = await s.evaluate(async () => { const I = N.I, vera = I.consegna; let t = ''; I.consegna = async (x) => { t = x; return 'altro'; };
+      const M = { oggetti: { tutti: () => [{ id: 'f', tipo: 'cornice', testo: '@cornice', x: 0, y: 0, w: 500, h: 500 }, { id: 'a', tipo: 'postit', testo: '=1+1', colore: '#FFE08A', x: 10, y: 10, w: 100, h: 100 }, { id: 'b', tipo: 'postit', testo: 'normale', colore: '#FFE08A', x: 10, y: 200, w: 100, h: 100 }] } };
+      try { await I.esportaCsv(M, { a: ['u1', 'u2'] }, { titolo: 'x' }); } finally { I.consegna = vera; } return t; });
+    uguali(csv.replace(/^\ufeff/, ''), 'Cornice;Testo;Colore;Voti;Autore\r\n @cornice; =1+1;#FFE08A;2;\r\n @cornice;normale;#FFE08A;0;\r\n', 'contenuto del file');
+  });
   await prova('versioni: salvataggio e ripristino', async () => {
     await s.getByRole('button', { name: 'Versioni' }).click(); await s.getByRole('button', { name: 'Salva versione ora' }).click(); await s.fill('.modale input', 'prova'); await s.locator('.modale').getByRole('button', { name: 'Salva', exact: true }).click(); await attendi(async () => /prova/.test(await s.locator('.pann').innerText()), 'versione salvata');
   });
