@@ -73,6 +73,12 @@ UPDATE inviti SET da = (SELECT proprietario FROM documenti WHERE documenti.id = 
 CREATE INDEX IF NOT EXISTS inviti_link ON inviti (link);
 CREATE INDEX IF NOT EXISTS inviti_lettura ON inviti (lettura);
 
+-- ultimo invio dell'email d'invito per coppia documento e indirizzo (di cui resta solo l'impronta): al massimo una ogni 24 ore
+CREATE TABLE IF NOT EXISTS inviti_spediti (
+  chiave TEXT PRIMARY KEY,
+  il INTEGER NOT NULL
+);
+
 -- registro delle azioni di gestione dei documenti (chi le ha fatte, con il nome di quel momento, e se in veste di master)
 CREATE TABLE IF NOT EXISTS registro (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -121,6 +121,12 @@ CREATE INDEX IF NOT EXISTS inviti_email ON inviti (email);
 CREATE INDEX IF NOT EXISTS inviti_link ON inviti (link);
 CREATE INDEX IF NOT EXISTS inviti_lettura ON inviti (lettura);
 
+-- ultimo invio dell'email d'invito per coppia documento e indirizzo (di cui resta solo l'impronta): al massimo una ogni 24 ore
+CREATE TABLE IF NOT EXISTS inviti_spediti (
+  chiave TEXT PRIMARY KEY,
+  il INTEGER NOT NULL
+);
+
 -- registro delle azioni di gestione dei documenti (inviti, ruoli, cessioni, lettura, link), con il segno di quelle fatte dal master.
 -- chi: la persona; nome: il suo nome in quel momento, che resta leggibile anche se il conto viene eliminato
 CREATE TABLE IF NOT EXISTS registro (
