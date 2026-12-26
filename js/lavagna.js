@@ -7,13 +7,13 @@
   const { ReactFlow, ReactFlowProvider, Background, MiniMap, ViewportPortal, useReactFlow, applyNodeChanges, applyEdgeChanges, ConnectionMode, SelectionMode, useStoreApi } = XY;
   const U = N.U, UI = N.UI, D = N.D, Ico = I.Ico, Info = I.Info;
   const ID_LINEA = { dritta: ['dritta', 'nessuna', 'nessuna'], freccia: ['dritta', 'nessuna', 'triangolo'], doppia: ['dritta', 'triangolo', 'triangolo'], curva: ['curva', 'nessuna', 'nessuna'], ortogonale: ['ortogonale', 'nessuna', 'triangolo'] };
-  const BASI = { postit: { w: 160, h: 140, colore: I.COLORI.giallo, testo: '' }, testo: { w: 260, h: 44, testo: '' }, forma: { w: 170, h: 90, forma: 'rett', colore: I.COLORI.bianco, testo: '' }, cornice: { w: 640, h: 420, testo: 'Cornice', colore: I.TINTE.grigio }, immagine: { w: 320, h: 220 }, emoji: { w: 64, h: 64 }, scala: { w: 600, h: 170, domanda: 'Quanto sei d\'accordo?', sinistra: 'Per niente', destra: 'Del tutto' }, link: { w: 280, h: 84 }, allegato: { w: 260, h: 76 } };
+  const BASI = { postit: { w: 160, h: 140, colore: I.COLORI.giallo, testo: '' }, testo: { w: 260, h: 44, testo: '' }, forma: { w: 170, h: 90, forma: 'rett', colore: I.COLORI.bianco, testo: '' }, cornice: { w: 640, h: 420, testo: 'Cornice', colore: I.TINTE.grigio }, immagine: { w: 320, h: 220 }, emoji: { w: 64, h: 64 }, scala: { w: 600, h: 170, domanda: 'Quanto sei d\'accordo?', sinistra: 'Per niente', destra: 'Del tutto' }, link: { w: 280, h: 84 }, allegato: { w: 260, h: 76 }, scheda: { w: 280, h: 150 } };
   const FIT = { padding: 0.2, maxZoom: 1 }, PRO = { hideAttribution: true }, GRID = [10, 10], MULTI = ['Shift', 'Meta', 'Control'], CANC = ['Backspace', 'Delete'], PAN_DX = [1, 2];
   const pos = (e) => (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]) || e;
   /* un menu o un pannello a comparsa accanto alla barra degli strumenti */
   const latoBarra = (ancora) => { const p = Array.from(document.querySelectorAll('.pop')).pop(); if (!p) return; const r = ancora.getBoundingClientRect(); if (innerWidth <= 720) { p.style.top = Math.max(8, r.top - p.offsetHeight - 8) + 'px'; p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + 'px'; } else { p.style.left = (r.right + 8) + 'px'; p.style.top = Math.max(8, Math.min(r.top, innerHeight - p.offsetHeight - 8)) + 'px'; } };
 
-  function Lavagna({ conn, info }) {
+  function Lavagna({ conn, info, porta }) {
     /* che cosa si può fare lo dice il guscio, dal ruolo: Admin ed Editor modificano; il Lettore guarda, commenta, esporta e reagisce;
        chi legge con un link (ospite) guarda soltanto, non ha un'identità (io è vuoto) e non mostra nulla di sé agli altri */
     const { doc, awareness } = conn, docId = info.id, P = N.Shell.permessi(info), ed = P.modifica, osp = P.ospite, admin = P.admin, puoCommentare = P.commenta, puoEsportare = P.esporta, io = osp || !N.Shell.utente ? '' : N.Shell.utente.id;
@@ -22,6 +22,8 @@
     const [colleg, setColleg] = useState(() => (osp ? conn.stato() : 'pronta'));
     useEffect(() => { if (!osp) return; setColleg(conn.stato()); return conn.suStato(setColleg); }, []);
     const M = useMemo(() => I.modello(doc), [doc]);
+    /* collegamenti con zeno: il motore (null se le due app non si vedono o se si legge con un link) e ciò che mostra */
+    const zn = I.useZeno({ M, conn, docId, ed, osp }), zm = zn.m;
     const rf = useReactFlow(), store = useStoreApi(), wrap = useRef(null), daSel = useRef(null), daSelArco = useRef(null), gruppoAperto = useRef(null), tocco = useMemo(() => I.tocco(), []);
     /* preferenze personali */
     const [griglia, setGriglia] = useState(I.pref('griglia', true)), [mappa, setMappa] = useState(I.pref('mappa', false)), [mostraCursori, setMostraCursori] = useState(I.pref('cursori', true)), [mostraAutori, setMostraAutori] = useState(I.pref('autori', false)), [suoni, setSuoni] = useState(I.pref('suoni', true)), [nav, setNav] = useState(I.pref('navigazione', 'mouse')), [simula, setSimula] = useState(false);
@@ -34,7 +36,7 @@
 
     /* ---------- nodi e archi ---------- */
     /* la dimensione del testo dei post-it si calcola subito per tutti, in un ciclo senza modifiche alla pagina: così le misure restano economiche */
-    const preMisura = (o) => { if (o.tipo === 'postit' && o.testo && (o.dim === 'auto' || o.dim == null)) I.dimAuto(o.testo, o.w - 24, o.h - 24, o.grassetto); return o; };
+    const preMisura = (o) => { if (o.tipo === 'postit' && o.testo && (o.dim === 'auto' || o.dim == null)) I.dimAuto(o.testo, o.w - 24, o.h - 24 - I.altoZeno(o.zeno), o.grassetto); return o; };
     const nodo = (o, sel) => ({ id: o.id, type: o.tipo, position: { x: o.x, y: o.y }, width: o.w, height: o.h, data: o, selected: !!sel, draggable: ed && !o.bloccato ? undefined : false, deletable: ed && !o.bloccato ? undefined : false,
       zIndex: o.tipo === 'cornice' ? -1 - Math.min(998, Math.floor((o.w * o.h) / 20000)) : o.tipo === 'ancora' ? 3000 : 1000 + (o.z || 1), dragHandle: o.tipo === 'cornice' ? '.ctit' : undefined });
     const arco = (e, sel) => ({ id: e.id, source: e.da, target: e.a, sourceHandle: e.daH === 'auto' ? 't' : e.daH, targetHandle: e.aH === 'auto' ? 't' : e.aH, type: 'connettore', data: e, selected: !!sel });
@@ -170,7 +172,7 @@
         const full = await D.iris.leggiVersione(docId, v.id); let c;
         if (String(full.stato).indexOf('json:') === 0) c = JSON.parse(full.stato.slice(5));
         else { const tmp = new Y.Doc(); Y.applyUpdate(tmp, I.deb64(full.stato)); c = I.modello(tmp, { senzaUndo: true }).contenuto(); tmp.destroy(); }
-        M.sostituisci(c); UI.toast('Versione ripristinata'); setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 80);
+        M.sostituisci(c); if (zm) zm.sistema(); UI.toast('Versione ripristinata'); setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 80);
       } catch (e) { UI.errore(e); }
     };
 
@@ -188,15 +190,31 @@
     const ultimaElim = useRef(0), insieme = (fn) => { if (Date.now() - ultimaElim.current < 120) M.doc.transact(fn, 'azione'); else M.azione(fn); ultimaElim.current = Date.now(); };
     /* "Annulla" dentro l'avviso (S30): vale finché l'eliminazione è l'ultima modifica */
     const annullaSeUltima = (voce) => { const p = M.um.undoStack; if (voce && p[p.length - 1] === voce) M.um.undo(); else UI.toast('Dopo ci sono state altre modifiche: usa Annulla nella barra degli strumenti'); };
+    /* oggetti collegati a zeno: prima si chiede che fine fanno le attività. Con il tasto Canc le linee sono già state tolte: finché non si è
+       risposto tornano al loro posto, e se si annulla restano */
+    const chiedeElim = useRef(false);
+    const eliminaCollegati = async (ids, zitto, legati) => {
+      if (chiedeElim.current) return; chiedeElim.current = true; let linee = [];
+      if (Date.now() - ultimaElim.current < 120) { const prima = new Set(M.connettori.tutti().map((e) => e.id)); M.um.undo(); ultimaElim.current = 0; linee = M.connettori.tutti().map((e) => e.id).filter((id) => !prima.has(id)); }
+      try {
+        const r = await I.zeno.chiediElimina(legati, zm); if (!r) return; const l = legati.map((o) => o.id);
+        if (r === 'elimina') await zm.eliminaAttivita(l); await zm.scollega(l, false);
+        elimina(ids, zitto); if (linee.length) { ultimaElim.current = Date.now(); insieme(() => { linee.forEach((id) => M.connettori.elimina(id)); pulisciAncore(); }); }
+        if (r === 'elimina') UI.toast(legati.length === 1 ? 'Eliminata anche l\'attività: è nel cestino della board' : 'Eliminate anche le attività: sono nel cestino della board');
+      } catch (e) { UI.errore(e); } finally { chiedeElim.current = false; }
+    };
     const elimina = useCallback((ids, zitto) => {
       const veri = ids.filter((id) => M.oggetti.leggi(id)), vive = veri.filter((id) => !M.oggetti.leggi(id).bloccato), s = new Set(vive);
       if (!vive.length) { if (veri.length && !zitto) UI.toast('Gli oggetti bloccati non si eliminano: sbloccali dal lucchetto'); return; }
+      if (zm) { const legati = vive.map((id) => M.oggetti.leggi(id)).filter((o) => o.zeno && o.zeno.legame && zm.attiva(o) !== null); if (legati.length) return void eliminaCollegati(ids, zitto, legati); }
       const n = vive.filter((id) => M.oggetti.leggi(id).tipo !== 'ancora').length;
       insieme(() => { vive.forEach((id) => M.oggetti.elimina(id)); M.connettori.tutti().forEach((e) => { if (s.has(e.da) || s.has(e.a)) M.connettori.elimina(e.id); }); pulisciAncore(); });
       if (n > 1 && !zitto) { const voce = M.um.undoStack[M.um.undoStack.length - 1]; UI.toast(n + ' oggetti eliminati', '', { testo: 'Annulla', fai: () => annullaSeUltima(voce) }); }
     }, [M]);
     const eliminaArco = (id) => { if (!ed) return; M.azione(() => { M.connettori.elimina(id); pulisciAncore(); }); };
-    const aggiorna = useCallback((id, patch) => { const o = M.oggetti.leggi(id); if (o && o.bloccato && !('bloccato' in patch)) return; M.azione(() => M.oggetti.aggiorna(id, patch)); }, [M]);
+    const aggiorna = useCallback((id, patch) => { const o = M.oggetti.leggi(id); if (o && o.bloccato && !('bloccato' in patch)) return;
+      if (zm && typeof patch.testo === 'string' && zm.attiva(o)) return void zm.testo(id, patch.testo);
+      M.azione(() => M.oggetti.aggiorna(id, patch)); }, [M]);
     const aggiornaArco = useCallback((id, patch) => M.azione(() => M.connettori.aggiorna(id, patch)), [M]);
 
     /* ---------- selezione dal tocco e dal riquadro, gruppi ---------- */
@@ -247,7 +265,7 @@
     const aggiuntaRapida = (idNodo, idMan) => {
       const o = M.oggetti.leggi(idNodo); if (!o || !['postit', 'forma'].includes(o.tipo)) return;
       const d = { t: [0, -1], r: [1, 0], b: [0, 1], l: [-1, 0] }[idMan] || [1, 0], opp = { t: 'b', r: 'l', b: 't', l: 'r' }[idMan] || 'l';
-      const n = Object.assign({}, o, { id: U.uid(), testo: '', gruppo: undefined, bloccato: undefined, autore: o.tipo === 'postit' ? io : undefined, x: o.x + d[0] * (o.w + 80), y: o.y + d[1] * (o.h + 80), z: I.maxZ(M) + 1 }); Object.keys(n).forEach((k) => { if (n[k] === undefined) delete n[k]; });
+      const n = Object.assign({}, o, { id: U.uid(), testo: '', zeno: undefined, gruppo: undefined, bloccato: undefined, autore: o.tipo === 'postit' ? io : undefined, x: o.x + d[0] * (o.w + 80), y: o.y + d[1] * (o.h + 80), z: I.maxZ(M) + 1 }); Object.keys(n).forEach((k) => { if (n[k] === undefined) delete n[k]; });
       const e = nuovoConn(o.id, idMan || 'r', n.id, opp); daSel.current = new Set([n.id]); M.azione(() => { M.oggetti.crea(n); M.connettori.crea(e); }); setModTesto(n.id);
     };
     const onConnectEnd = (ev, st) => {
@@ -312,7 +330,7 @@
       const o = M.oggetti.leggi(id); if (!o) return;
       const catena = useRefCatena.current, x0 = catena && catena.id === id ? catena.x0 : o.x, libero = (x, y) => !M.oggetti.tutti().some((q) => q.tipo !== 'cornice' && q.tipo !== 'ancora' && x < q.x + q.w && x + o.w > q.x && y < q.y + q.h && y + o.h > q.y);
       let x = o.x + o.w + 20, y = o.y; if (!libero(x, y)) { x = x0; y = o.y + o.h + 20; }
-      const n = Object.assign({}, o, { id: U.uid(), x, y, testo: '', gruppo: undefined, bloccato: undefined, autore: io, z: I.maxZ(M) + 1 }); Object.keys(n).forEach((k) => { if (n[k] === undefined) delete n[k]; });
+      const n = Object.assign({}, o, { id: U.uid(), x, y, testo: '', zeno: undefined, gruppo: undefined, bloccato: undefined, autore: io, z: I.maxZ(M) + 1 }); Object.keys(n).forEach((k) => { if (n[k] === undefined) delete n[k]; });
       useRefCatena.current = { id: n.id, x0 }; daSel.current = new Set([n.id]); M.azione(() => M.oggetti.crea(n)); setModTesto(n.id);
     };
     const useRefCatena = useRef(null);
@@ -330,8 +348,24 @@
     };
     const aggiungiLink = async (testo, dove) => {
       let u = testo; if (u == null) u = await UI.chiedi('Aggiungi un link', '', 'Indirizzo'); if (!u || !u.trim()) return; u = u.trim(); if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u;
+      /* l'indirizzo di una board o di un elemento di zeno diventa una scheda viva, se chi lo incolla la può aprire */
+      const z = zm && N.Shell.leggiLink(u); if (z && z.app === 'zeno') try { const s = await D.zeno.schede(z.doc, z.obj ? [z.obj] : [], U.oggi()); if (!s.eliminato && (!z.obj || s.elementi[z.obj])) return void aggiungiScheda({ board: z.doc, elemento: z.obj || '' }, dove); } catch (e) { /* resta un link normale */ }
       try { const url = new URL(u); if (!/^https?:$/.test(url.protocol)) throw 0; aggiungi('link', { url: url.href, titolo: I.dominio(url.href) }, dove, true); } catch (e) { UI.toast('Indirizzo non valido: servono http o https', 'bad'); }
     };
+
+    /* ---------- schede vive e invio a zeno ---------- */
+    const aggiungiScheda = (x, dove) => aggiungi('scheda', x, dove, true);
+    const daZeno = async () => { const x = await I.zeno.scegliScheda(); if (x) aggiungiScheda(x); };
+    const mandaZeno = () => I.zeno.finestraInvio({ M, m: zm, docId, info, ids: selId });
+    /* la forma a valori: un post-it al posto della scheda, con le stesse linee */
+    const inPostit = (o) => { const t = I.zeno.inPostit(o, zm.schede); if (!t) return; const id = U.uid(); daSel.current = new Set([id]); M.azione(() => { M.oggetti.crea({ id, tipo: 'postit', x: o.x, y: o.y, w: 200, h: 140, colore: I.COLORI.giallo, testo: t, autore: io, z: o.z || 1 }); M.connettori.tutti().forEach((e) => { if (e.da === o.id || e.a === o.id) M.connettori.aggiorna(e.id, Object.assign({}, e.da === o.id ? { da: id } : {}, e.a === o.id ? { a: id } : {})); }); M.oggetti.elimina(o.id); }); };
+    /* lavagna nata da zeno (gemella di una board, o di un'attività): il template scelto là si applica alla prima apertura */
+    useEffect(() => {
+      if (!ed || !zm || M.oggetti.mappa.size) return; let n = 0; const t = setInterval(async () => {
+        if (M.oggetti.mappa.size || ++n > 100) return clearInterval(t); if (!conn.allineata()) return; clearInterval(t);
+        try { const v = await D.documenti.avvio(docId); if (!v || M.oggetti.mappa.size) return; const [f, k] = String(v).split('/'), x = I.trovaTemplate(f, k); if (!x || x.famiglia.id === 'vuota') return; const c = I.istanzia(x.variante.fai(), 0, 0, U.uid, {}); M.doc.transact(() => { c.oggetti.forEach((o) => M.oggetti.crea(o)); c.connettori.forEach((e) => M.connettori.crea(e)); }, 'legame'); setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 120); } catch (e) { /* resta la lavagna vuota */ }
+      }, 300); return () => clearInterval(t);
+    }, []);
 
     /* ---------- timer, votazione, reazioni ---------- */
     const sessione = (fn) => M.doc.transact(fn, 'sessione');
@@ -402,9 +436,9 @@
     const menuAltro = (ancora) => { const v = I.vociMenu(api, true).concat(selOgg.length > 1 && ed ? ['-', { testo: 'Salva come template', ico: 'grid', fai: salvaTemplate }] : []); UI.menu(ancora, v, { destra: true }); };
     const salvaTemplate = async () => {
       const nome = await UI.chiedi('Salva come template', '', 'Nome'); if (!nome || !nome.trim()) return;
-      const c = I.raccogli(M, selId); const senza = c.oggetti.filter((o) => o.tipo === 'immagine' || o.tipo === 'allegato'); let ogg = c.oggetti.filter((o) => o.tipo !== 'immagine' && o.tipo !== 'allegato'); if (senza.length) UI.toast('Immagini e allegati non vengono salvati nel template');
+      const c = I.raccogli(M, selId); const fuori = ['immagine', 'allegato', 'scheda'], senza = c.oggetti.filter((o) => fuori.includes(o.tipo)); let ogg = c.oggetti.filter((o) => !fuori.includes(o.tipo)); if (senza.length) UI.toast('Immagini, allegati e schede di zeno non vengono salvati nel template');
       if (!ogg.length) return; const x0 = Math.min(...ogg.map((o) => o.x)), y0 = Math.min(...ogg.map((o) => o.y)), ids = new Set(ogg.map((o) => o.id));
-      ogg = ogg.map((o) => { const n = Object.assign({}, o, { x: o.x - x0, y: o.y - y0 }); delete n.voti; return n; });
+      ogg = ogg.map((o) => { const n = Object.assign({}, o, { x: o.x - x0, y: o.y - y0 }); delete n.voti; delete n.zeno; return n; });
       await I.salvaMioTemplate({ id: U.uid(), nome: nome.trim(), creato: U.ora(), oggetti: ogg, connettori: c.connettori.filter((e) => ids.has(e.da) && ids.has(e.a)) }); UI.toast('Template salvato in "I miei template"');
     };
     const scorciatoie = () => I.mostraScorciatoie({ ed, copia: puoEsportare });
@@ -414,7 +448,7 @@
       modificaTesto, ordine: (av) => I.ordina(M, selId, av), haSelezione: () => selId.length > 0, muovi, fermaSegui, strumento: (s) => { if (s === 'seleziona' || s === 'mano' || ed) setStrumento(s); }, aggiungi: (t) => (t === 'cornice' ? aggiungiCornice() : aggiungi(t)), linea: () => creaLinea('dritta'), simili,
       haAppunti: () => !!I.leggiAppunti(), copia: () => copia(false), taglia: () => copia(true), incolla: () => incollaInterno(), commenta: commentaSel, elimina: () => elimina(selId), inGruppo: () => selOgg.some((n) => n.data.gruppo), nSel: () => selOgg.length, tuttiBloccati: () => selOgg.length > 0 && selOgg.every((n) => n.data.bloccato),
       allinea: (m) => I.allinea(M, selId, m), distribuisci: (a) => I.distribuisci(M, selId, a), griglia: () => I.disponiInGriglia(M, selId), colora: (k) => M.azione(() => selOgg.forEach((n) => { if (n.data.colore && !n.data.bloccato && ['postit', 'forma'].includes(n.type)) M.oggetti.aggiorna(n.id, { colore: k }); })),
-      blocca: (si) => I.blocca(M, selId, si), duplicaSel: duplica, menuAltro,
+      blocca: (si) => I.blocca(M, selId, si), duplicaSel: duplica, menuAltro, mandaZeno: zm && ed ? mandaZeno : null, vociZeno: () => I.zeno.voci({ M, m: zm, ed, selId: selOgg.map((n) => n.id), schede: zn.schede, aggiorna, manda: mandaZeno, trasforma: inPostit }),
       /* le risposte non passano dall'annulla della lavagna: l'avviso offre di rimetterle (P9) */
       azzeraRisposte: (id) => {
         const prima = []; M.risposte.forEach((v, k) => { if (k.indexOf(id + '|') === 0) prima.push([k, v]); }); if (!prima.length) return UI.toast('Non ci sono risposte da azzerare');
@@ -484,7 +518,7 @@
       const p = UI.pop(e.currentTarget, '<div class="menu"><button data-s="penna" class="' + (strumento === 'penna' ? 'on' : '') + '">' + UI.ico('pen') + '<span>Penna</span></button><button data-s="evid" class="' + (strumento === 'evid' ? 'on' : '') + '">' + UI.ico('highlight') + '<span>Evidenziatore</span></button><button data-s="gomma" class="' + (strumento === 'gomma' ? 'on' : '') + '">' + UI.ico('eraser') + '<span>Gomma</span></button><hr><div class="pen-col">' + c.map((k, i) => '<button class="cs' + (pen.colore === k ? ' on' : '') + '" data-c="' + k + '" style="background:' + I.vivo(k) + '" title="' + nomi[i] + '" aria-label="Colore ' + nomi[i] + '"></button>').join('') + '</div><div class="pen-sp">' + [2, 4, 8].map((k) => '<button class="btn sm' + (pen.spessore === k ? ' attivo' : '') + '" data-k="' + k + '">' + k + ' px</button>').join('') + '</div></div>', { noFocus: true }); latoBarra(e.currentTarget);
       p.onclick = (ev) => { const s = ev.target.closest('[data-s]'), cc = ev.target.closest('[data-c]'), kk = ev.target.closest('[data-k]'); if (s) { UI.chiudiPop(); setStrumento(s.dataset.s); } else if (cc) { const n = Object.assign({}, pen, { colore: cc.dataset.c }); setPen(n); I.salvaPref('penna', n); p.querySelectorAll('.cs').forEach((x) => x.classList.toggle('on', x === cc)); } else if (kk) { const n = Object.assign({}, pen, { spessore: +kk.dataset.k }); setPen(n); I.salvaPref('penna', n); p.querySelectorAll('[data-k]').forEach((x) => x.classList.toggle('attivo', x === kk)); } };
     };
-    const menuAllega = (e) => menuLaterale(e, [{ testo: 'Immagine', ico: 'image', fai: async () => { const [f] = await U.scegliFile('image/*'); if (f) aggiungiFile(f, null, 0); } }, { testo: 'File', ico: 'file', fai: async () => { const fs = await U.scegliFile('', true); fs.forEach((f, i) => aggiungiFile(f, i ? (() => { const c = centro(); return { x: c.x + i * 24, y: c.y + i * 24 }; })() : null, 0)); } }, { testo: 'Link', ico: 'link', fai: () => aggiungiLink(null) }]);
+    const menuAllega = (e) => menuLaterale(e, [{ testo: 'Immagine', ico: 'image', fai: async () => { const [f] = await U.scegliFile('image/*'); if (f) aggiungiFile(f, null, 0); } }, { testo: 'File', ico: 'file', fai: async () => { const fs = await U.scegliFile('', true); fs.forEach((f, i) => aggiungiFile(f, i ? (() => { const c = centro(); return { x: c.x + i * 24, y: c.y + i * 24 }; })() : null, 0)); } }, { testo: 'Link', ico: 'link', fai: () => aggiungiLink(null) }].concat(zm ? [{ testo: 'Da zeno', ico: 'table', fai: daZeno }] : []));
     const menuAltroStr = (e) => {
       const p = UI.pop(e.currentTarget, '<div class="menu"><button data-t="scala">' + UI.ico('sort') + '<span>Scala di opinione</span></button><hr><p class="tet">Emoji</p><div class="emoji-griglia">' + I.EMOJI.map((m) => '<button class="bo" data-e="' + m + '">' + m + '</button>').join('') + '</div></div>', { noFocus: true }); latoBarra(e.currentTarget);
       p.onclick = (ev) => { const m = ev.target.closest('[data-e]'), s = ev.target.closest('[data-t]'); if (m) { UI.chiudiPop(); aggiungi('emoji', { emoji: m.dataset.e }); } else if (s) { UI.chiudiPop(); aggiungi('scala'); } };
@@ -526,10 +560,10 @@
     }, [simula]);
 
     /* ---------- contesti ---------- */
-    const f = useRef({}); f.current = { aggiorna, aggiornaArco, eliminaArco, ancoreDi, trascinaAncore, rispondi, prossimoPostit, caricaCommenti };
-    const ctx = useMemo(() => ({ ed, io, admin, ospite: osp, commenta: puoCommentare, esporta: puoEsportare, docId, aggiorna: (...a) => f.current.aggiorna(...a), aggiornaArco: (...a) => f.current.aggiornaArco(...a), eliminaArco: (...a) => f.current.eliminaArco(...a), ancoreDi: (e) => f.current.ancoreDi(e), trascinaAncore: (...a) => f.current.trascinaAncore(...a), rispondi: (...a) => f.current.rispondi(...a), prossimoPostit: (...a) => f.current.prossimoPostit(...a),
+    const f = useRef({}); f.current = { aggiorna, aggiornaArco, eliminaArco, ancoreDi, trascinaAncore, rispondi, prossimoPostit, caricaCommenti, fermo: (id) => !!zm && zm.fermo(id) };
+    const ctx = useMemo(() => ({ ed, io, admin, ospite: osp, commenta: puoCommentare, esporta: puoEsportare, docId, aggiorna: (...a) => f.current.aggiorna(...a), aggiornaArco: (...a) => f.current.aggiornaArco(...a), eliminaArco: (...a) => f.current.eliminaArco(...a), ancoreDi: (e) => f.current.ancoreDi(e), trascinaAncore: (...a) => f.current.trascinaAncore(...a), rispondi: (...a) => f.current.rispondi(...a), prossimoPostit: (...a) => f.current.prossimoPostit(...a), fermo: (id) => f.current.fermo(id),
       apriCommenti: (id, nuovo) => { if (!puoCommentare) return; setPann('commenti'); setFocus({ id, nuovo: !!nuovo }); }, ricarica: () => f.current.caricaCommenti(), inizioGesto: () => M.inizioGesto(), chiudiModTesto: (id) => setModTesto((m) => (m === id ? null : m)), chiudiModArco: () => setModArco(null) }), [ed, io, admin, osp, puoCommentare, puoEsportare, docId, M]);
-    const vivo = useMemo(() => ({ voto: !!voto, anonima: !!(voto && voto.anonima), voti, risposte, nCommenti, unArcoSel, modArco, modTesto, mostraAutori }), [voto, voti, risposte, nCommenti, unArcoSel, modArco, modTesto, mostraAutori]);
+    const vivo = useMemo(() => ({ voto: !!voto, anonima: !!(voto && voto.anonima), voti, risposte, nCommenti, unArcoSel, modArco, modTesto, mostraAutori, schede: zn.schede, legami: zn.legami }), [voto, voti, risposte, nCommenti, unArcoSel, modArco, modTesto, mostraAutori, zn.schede, zn.legami]);
 
     /* ---------- gruppi selezionati: contorno tratteggiato ---------- */
     const contorni = useMemo(() => {
@@ -543,7 +577,7 @@
       onNodeClick: (e, n) => { if (voto) { e.stopPropagation(); vota(n.id); } else if (gruppoAperto.current && n.data.gruppo !== gruppoAperto.current) gruppoAperto.current = null; },
       onNodeDoubleClick: (e, n) => { if (n.data.gruppo && ed) gruppoAperto.current = n.data.gruppo; },
       onPaneClick: () => { gruppoAperto.current = null; if (multi) { setMulti(false); store.setState({ multiSelectionActive: false }); } },
-      onNodeContextMenu: (e, n) => { e.preventDefault(); if (!n.selected) vaiOggettoSel(n.id); UI.menu(I.ancoraTemp(e.clientX, e.clientY), I.vociMenu(api, true), { destra: false }); },
+      onNodeContextMenu: (e, n) => { e.preventDefault(); const apri = () => UI.menu(I.ancoraTemp(e.clientX, e.clientY), I.vociMenu(apiRef.current, true), { destra: false }); if (n.selected) return apri(); vaiOggettoSel(n.id); setTimeout(apri, 30); /* le voci dipendono da ciò che è selezionato */ },
       onSelectionContextMenu: (e) => { e.preventDefault(); UI.menu(I.ancoraTemp(e.clientX, e.clientY), I.vociMenu(api, true), { destra: false }); },
       onPaneContextMenu: (e) => { e.preventDefault(); UI.menu(I.ancoraTemp(e.clientX, e.clientY), I.vociMenu(api, false), { destra: false }); },
       onEdgeDoubleClick: (e, a) => { if (ed) setModArco(a.id); },
@@ -555,7 +589,9 @@
     const barraMulti = !voto && !pres && selOgg.length > 1;
     const miei = Object.keys(voti).filter((k) => voti[k].includes(io)).length;
     const vuota = !nodi.length;
-    const classeLav = 'lav' + (ed ? '' : ' sola') + (osp ? ' osp' : '') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '');
+    const striscia = !pres && !!zm && zn.legami.some((g) => (g.tipo === 'lavagna' || g.tipo === 'coppia') && g.lavagna.id === docId && !g.board.eliminato);
+    const classeLav = 'lav' + (ed ? '' : ' sola') + (osp ? ' osp' : '') + (voto ? ' in-voto' : '') + (pann ? ' con-pann' : '') + (pres ? ' presenta' : '') + (pennaAttiva ? ' disegna' : '') + (strumento === 'mano' ? ' mano' : '') + (seguito ? ' seguendo' : '') + (riceve ? ' riceve' : '') + (archiSel.length ? ' con-arco-sel' : '') + (striscia ? ' con-striscia' : '');
+    porta.vai = vaiOggetto; porta.ha = (id) => !!rf.getNode(id);
     return html`<${I.Ctx.Provider} value=${ctx}><${I.CtxVivo.Provider} value=${vivo}><div className=${classeLav} ref=${wrap} style=${seguito ? { '--col-seguito': seguito.colore } : undefined}
         onPointerDownCapture=${(e) => { if (seguito && !e.target.closest('.segui-pill')) fermaSegui(); penGiu(e); }} onPointerMove=${(e) => { muoviCursore(e); penMuovi(e); }} onPointerUp=${penSu} onPointerLeave=${() => pubblica('cursore', null)} onWheel=${() => { if (seguito) fermaSegui(); }}
         onDoubleClick=${(e) => { if (ed && !voto && !pennaAttiva && e.target.classList && e.target.classList.contains('react-flow__pane')) aggiungi('postit', null, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })); }}
@@ -577,7 +613,7 @@
         <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie }} pannCornici=${pann === 'cornici'} />
         <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} guide=${guide} lampo=${lampo} vaiDa=${vaiDa} />
         ${pennaAttiva ? html`<${ViewportPortal}><svg className="pen-anteprima" style=${{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}><path ref=${anteprima} d="" fill="none" style=${{ stroke: I.vivo(pen.colore) }} strokeWidth=${strumento === 'evid' ? 16 : pen.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${strumento === 'evid' ? 0.35 : 1} /></svg><//>` : null}
-        ${barraUna ? html`<${I.BarraOggetto} n=${sel[0]} a=${{ duplica, elimina: () => elimina(selId), blocca: (s) => I.blocca(M, selId, s), azzeraRisposte: api.azzeraRisposte, menuAltro }} />` : null}
+        ${barraUna ? html`<${I.BarraOggetto} n=${sel[0]} a=${{ duplica, elimina: () => elimina(selId), blocca: (s) => I.blocca(M, selId, s), azzeraRisposte: api.azzeraRisposte, menuAltro, mandaZeno: api.mandaZeno }} />` : null}
         ${barraMulti ? html`<${I.BarraSelezione} ids=${selOgg.map((n) => n.id)} nOggetti=${selOgg.length} raggruppati=${selOgg.some((n) => n.data.gruppo)} bloccati=${api.tuttiBloccati()} colori=${selOgg.some((n) => ['postit', 'forma'].includes(n.type))} a=${Object.assign({}, api, { commenta: commentaSel, elimina: () => elimina(selId) })} />` : null}
       <//>
       ${ed && !pres ? html`<div className="strumenti" role="toolbar" aria-label="Strumenti">
@@ -595,12 +631,14 @@
         <button title="Altro" aria-label="Altro" data-pop="" onClick=${menuAltroStr}><${Ico} n="more" /><small>Altro</small></button>
         <hr /><button title="Annulla (Ctrl+Z)" aria-label="Annulla" disabled=${!pile[0]} onClick=${() => M.um.undo()}><${Ico} n="undo" /><small>Annulla</small></button>
         <button title="Ripeti (Ctrl+Maiusc+Z)" aria-label="Ripeti" disabled=${!pile[1]} onClick=${() => M.um.redo()}><${Ico} n="redo" /><small>Ripeti</small></button><span className="si"><${Info} id="strumenti" /></span></div>` : null}
+      ${striscia ? html`<${I.StrisciaZeno} legami=${zn.legami} schede=${zn.schede} docId=${docId} ed=${ed} m=${zm} />` : null}
       <div className="azlav">
         <${I.Presenza} awareness=${awareness} a=${{ ed, segui, vaiDa, portaTutti, smettiRichiamo: () => pubblica('richiamo', null) }} />
         <${I.Timer} timer=${sess.timer} ed=${ed} a=${timerA} />${osp ? null : html`<${I.MenuReazioni} reagisci=${reagisci} />`}
         ${ed ? html`<button className=${'btn sm' + (voto ? ' attivo' : '')} onClick=${() => (voto ? setPann('voti') : (sess.risultati && pann !== 'voti' ? setPann('voti') : avviaVoto()))}><${Ico} n="star" /><span className="solo-l">${voto ? 'Votazione attiva' : 'Vota'}</span></button>` : (sess.risultati || voto ? html`<button className="btn sm" onClick=${() => setPann('voti')}><${Ico} n="star" /><span className="solo-l">Voti</span></button>` : null)}
         ${puoCommentare ? html`<button className=${'btn sm' + (pann === 'commenti' ? ' attivo' : '')} onClick=${() => { setPann(pann === 'commenti' ? null : 'commenti'); setFocus(null); }}><${Ico} n="chat" /><span className="solo-l">Commenti</span>${commenti.filter((x) => !x.risolto).length ? html`<span className="cnt">${commenti.filter((x) => !x.risolto).length}</span>` : null}</button>` : null}
         ${osp ? null : html`<button className=${'btn sm' + (pann === 'versioni' ? ' attivo' : '')} onClick=${() => setPann(pann === 'versioni' ? null : 'versioni')}><${Ico} n="clock" /><span className="solo-l">Versioni</span></button>`}
+        ${ed && zm ? html`<button className="btn sm da-zeno" title="Inserisci da zeno" onClick=${daZeno}><span dangerouslySetInnerHTML=${{ __html: N.Insieme.marchio('zeno') }} /><span className="solo-l">Inserisci da zeno</span></button>` : null}
         <button className="btn sm" onClick=${avviaPres} title="Presenta"><${Ico} n="play" /><span className="solo-l">Presenta</span></button>
         ${puoEsportare ? html`<button className="btn sm" data-pop="" onClick=${menuEsporta}><${Ico} n="down" /><span className="solo-l">Esporta</span></button>` : null}
         <button className="ib0" data-pop="" title="Vista" aria-label="Vista" onClick=${menuVista}><${Ico} n="menu" /></button><${Info} id="lavagna" />
@@ -614,7 +652,7 @@
       ${voto ? html`<${I.BandaVoto} voto=${voto} miei=${miei} awareness=${awareness} finiti=${sess.finiti} io=${io} ed=${ed} puoGestire=${ed && (voto.da === io || admin)} a=${{ hoFinito: () => sessione(() => M.sessione.set('finito|' + io, voto.id)), termina: terminaVoto }} />` : null}
       ${pres ? html`<${I.BarraPresentazione} i=${pres.i} n=${pres.lista.length} avanti=${() => vaiPres(1)} indietro=${() => vaiPres(-1)} esci=${esciPres} />` : null}
       ${pann === 'commenti' && puoCommentare ? html`<${I.PannelloCommenti} commenti=${commenti} M=${M} focus=${focus} setFocus=${setFocus} docId=${docId} vai=${vaiOggetto} chiudi=${() => setPann(null)} />` : null}
-      ${pann === 'voti' ? html`<${I.PannelloVoti} voto=${sess.voto} risultati=${sess.risultati} voti=${voti} M=${M} ed=${ed} admin=${admin} vai=${vaiOggetto} nuova=${avviaVoto} azzera=${async () => { if (await UI.conferma('Azzera i voti', 'Tutti i voti su tutti gli oggetti verranno tolti.', 'Azzera', true)) M.azzeraVoti(); }} chiudi=${() => setPann(null)} />` : null}
+      ${pann === 'voti' ? html`<${I.PannelloVoti} voto=${sess.voto} risultati=${sess.risultati} voti=${voti} M=${M} ed=${ed} admin=${admin} vai=${vaiOggetto} nuova=${avviaVoto} azzera=${async () => { if (await UI.conferma('Azzera i voti', 'Tutti i voti su tutti gli oggetti verranno tolti.', 'Azzera', true)) M.azzeraVoti(); }} chiudi=${() => setPann(null)} invio=${zm ? { m: zm, docId, info } : null} />` : null}
       ${pann === 'versioni' && !osp ? html`<${I.PannelloVersioni} docId=${docId} ed=${ed} salva=${salvaVersione} ripristina=${ripristina} chiudi=${() => setPann(null)} />` : null}
       ${pann === 'cornici' ? html`<${I.PannelloCornici} cornici=${cornici} ed=${ed} vai=${(f) => { vaiOggetto(f.id); }} presenta=${avviaPres} sposta=${(i, d) => { const l = cornici.slice(), x = l.splice(i, 1)[0]; l.splice(i + d, 0, x); M.azione(() => l.forEach((f, k) => M.oggetti.aggiorna(f.id, { ordine: k + 1 }))); }} chiudi=${() => setPann(null)} />` : null}
       ${pann === 'cerca' ? html`<${I.PannelloCerca} M=${M} vai=${(r) => { if (r.tipo === 'o') vaiOggetto(r.id); else { const e = M.connettori.leggi(r.id); if (e) inquadra([e.da, e.a]); } }} chiudi=${() => setPann(null)} />` : null}
@@ -627,10 +665,14 @@
     const conn = await D.iris.apri(info.id);
     const box = el.querySelector('.iris-root'); box.innerHTML = '';
     const root = L.ReactDOMClient.createRoot(box);
-    root.render(html`<${ReactFlowProvider}><${Lavagna} conn=${conn} info=${info} /><//>`);
+    const porta = {}; let via = false;
+    root.render(html`<${ReactFlowProvider}><${Lavagna} conn=${conn} info=${info} porta=${porta} /><//>`);
     /* alla chiusura l'anteprima per la pagina iniziale segue il contenuto (piano 377); resta sul dispositivo */
     const anteprima = () => { try { const c = I.modello(conn.doc, { senzaUndo: true }).contenuto(), k = 'ianteprima:' + info.id; (c.oggetti.length ? N.KV.set(k, I.anteprima(c, 160, 100)) : N.KV.del(k)).catch(() => {}); } catch (e) { /* l'anteprima è un di più */ } };
     /* chi legge con un link non ha una pagina iniziale: della lavagna non gli resta nulla sul dispositivo. I menu aperti si chiudono con la lavagna */
-    return { chiudi() { UI.chiudiPop(); if (!N.Shell.permessi(info).ospite) anteprima(); root.unmount(); conn.chiudi(); } };
+    return {
+      /* oggetto indicato dall'indirizzo: può arrivare dopo l'apertura, quando la lavagna finisce di caricarsi */
+      vai(id) { let n = 0; const f = () => { if (via) return; if (porta.ha && porta.ha(id)) return setTimeout(() => { if (!via) porta.vai(id); }, 150); if (++n < 40) setTimeout(f, 200); else UI.toast('Questo oggetto non c\'è più sulla lavagna'); }; f(); },
+      chiudi() { via = true; UI.chiudiPop(); if (!N.Shell.permessi(info).ospite) anteprima(); root.unmount(); conn.chiudi(); } };
   };
 })(window.N = window.N || {});

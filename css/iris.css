@@ -267,3 +267,44 @@
 @media (prefers-reduced-motion: reduce) {
   .timer-pill.lamp { animation: none; background: var(--badb); color: var(--bad); } .reaz { animation: none; } .cursore { transition: none; } .lampo-c { animation: none; } .mh { transition: none; } .react-flow__node-ancora .anc { transition: none; }
 }
+
+/* ---------- collegamenti con zeno ---------- */
+/* il segno sugli oggetti mandati a zeno: nei post-it sta in basso dentro il foglietto, negli altri oggetti sotto */
+.zseg { position: absolute; left: 10px; bottom: 8px; right: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; max-height: 38px; font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; pointer-events: none; }
+.ogg:not(.postit) > .zseg { bottom: -24px; left: 0; right: 0; }
+.zs { flex: 0 0 auto; pointer-events: auto; font-family: var(--fm); font-size: 10px; line-height: 16px; padding: 1px 6px; border: 0; border-radius: 3px; background: #0E1D2A; color: #E9EDEC; text-decoration: none; cursor: pointer; }
+a.zs:hover, button.zs:hover { background: #24394A; } .zs.via { background: rgba(255, 255, 255, .82); color: #8A3A31; cursor: default; font-weight: 600; }
+.ogg:not(.postit) > .zseg .zs { box-shadow: 0 0 0 1px var(--line); }
+.zst { display: inline-block; flex: 0 1 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 7px; border-radius: 4px; font-size: 11px; line-height: 18px; font-weight: 600; color: #1E2A33; }
+.zow { display: inline-flex; flex: 0 0 auto; align-items: center; } .zow > span { display: inline-flex; } .zow > span + span { margin-left: -4px; } .zow small { margin-left: 3px; }
+.zsc { color: #1E2A33; overflow: hidden; text-overflow: ellipsis; } .ogg:not(.postit) > .zseg .zsc { color: var(--fg); } .zsc.tardi { color: #8A3A31; font-weight: 600; } [data-tema=scuro] .ogg:not(.postit) > .zseg .zsc.tardi { color: #F0A79E; }
+.postit:has(> .segni) > .zseg { right: 48px; } .zseg > .zs2 { flex: 1 0 100%; display: flex; align-items: center; gap: 5px; order: -1; min-width: 0; height: 18px; }
+.postit.cz { padding-bottom: 34px; } .postit.cz .autore { bottom: 28px; } .postit.cz.due { padding-bottom: 54px; } .postit.cz.due .autore { bottom: 48px; }
+
+/* scheda viva: un elemento (chiara) o una board intera (scura) */
+.scheda { background: #FCFDFD; border: 1.5px solid #0E1D2A; border-radius: 10px; box-shadow: 0 2px 8px rgba(14, 29, 42, .12); color: #1E2A33; overflow: hidden; }
+.scheda.intera { background: #0E1D2A; color: #E9EDEC; } [data-tema=scuro] .scheda { border-color: #7D8C95; }
+.zv { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px 12px; height: 100%; font-size: 12.5px; }
+.zv-da { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #55636D; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .intera .zv-da { color: #B4C2CC; } .zv-da .mk { width: 14px; height: 14px; } .intera .mk { box-shadow: 0 0 0 1px #3A5265; }
+.zv-t { font-size: 14px; font-weight: 700; line-height: 1.3; color: inherit; text-decoration: none; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; flex: 0 0 auto; } .zv-t:hover { text-decoration: underline; }
+.zv-r { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; max-height: 48px; overflow: hidden; } .zv-s { font-size: 12px; } .zv-s.tardi { color: #A63F34; font-weight: 700; }
+.zv-b { display: block; height: 8px; border-radius: 4px; background: #E3E8E7; overflow: hidden; flex: 0 0 auto; } .zv-b i { display: block; height: 100%; border-radius: 4px; background: #2F9184; } .intera .zv-b { background: #24394A; } .intera .zv-b i { background: #E8A867; }
+.zv-n { font-size: 12px; color: #55636D; } .intera .zv-n { color: #C4D0D8; } .zv-p { font-size: 28px; line-height: 1; font-weight: 600; color: #E8A867; }
+.zv.chiusa { justify-content: flex-start; } .zv.chiusa .btn { align-self: flex-start; background: #FCFDFD; color: #1E2A33; border-color: #7D8C95; }
+
+/* striscia della lavagna collegata e della board gemella: una riga sotto la barra */
+.stz { position: absolute; top: 0; left: 0; right: 0; z-index: 6; min-height: 40px; display: flex; flex-wrap: wrap; gap: 0 22px; align-items: center; padding: 4px 14px; background: var(--okb); color: var(--fg); border-bottom: 1px solid var(--colbd, #9FCFC6); font-size: 13px; }
+[data-tema=scuro] .stz { --colbd: #2F5F57; }
+.stz-v { display: inline-flex; align-items: center; gap: 8px; min-width: 0; } .stz-t { overflow-wrap: anywhere; } .stz a { color: inherit; font-weight: 600; } .stz .ib0 { width: 28px; height: 28px; }
+.con-striscia .azlav { top: 50px; } .con-striscia .pann { top: 40px; } .con-striscia .segui-pill { top: 50px; }
+.presenta .stz { display: none; }
+
+/* finestra "Manda a zeno", invio dei voti, scelta della scheda, casella della gemella */
+.sw.zlega, .sw.gemella { align-items: flex-start; background: #E1F0ED; border: 1px solid #9FCFC6; border-radius: 8px; padding: 10px 12px; color: #1E2A33; } .zlega small, .gemella small { display: block; margin-top: 2px; color: #45545E; }
+[data-tema=scuro] .sw.zlega, [data-tema=scuro] .sw.gemella { background: #17332F; border-color: #2F5F57; color: var(--fg); } [data-tema=scuro] .zlega small, [data-tema=scuro] .gemella small { color: #B9CCC8; }
+.pzeno { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 4px 0; font-size: 13px; } .pz-t { display: flex; align-items: center; gap: 8px; margin: 0; } .pzeno p { margin: 0; }
+.pz-r { display: flex; align-items: center; gap: 8px; } .pz-r > span { flex: 0 0 110px; } .pz-r select, .pz-r input { flex: 1 1 0; min-width: 0; min-height: 32px; } .pvoto.oltre { opacity: .62; }
+.zscelta { display: flex; flex-direction: column; gap: 2px; max-height: min(52vh, 460px); overflow-y: auto; margin-top: 8px; } .zscelta > .btn { align-self: flex-start; }
+.zsc-r { display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 8px; border-radius: 6px; text-align: left; cursor: pointer; color: var(--fg); font: inherit; } .zsc-r:hover, .zsc-r:focus-visible { background: var(--hover); } .zsc-r .ico { width: 18px; height: 18px; flex: 0 0 auto; color: var(--muted); }
+.da-zeno .mk { width: 16px; height: 16px; vertical-align: -3px; }
+@media (max-width: 720px) { .con-striscia .azlav { top: 46px; } .con-striscia .pann { top: auto; } .con-striscia .segui-pill { top: 124px; } }

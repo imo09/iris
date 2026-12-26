@@ -26,11 +26,13 @@
 
   /* classifica e risultati della votazione (piano 221) */
   I.classifica = (M, voti) => M.oggetti.tutti().filter((o) => (voti[o.id] || []).length).map((o) => ({ id: o.id, testo: (I.testoDi(o) || (I.NOMI_TIPI[o.tipo] || 'Oggetto') + ' senza testo').slice(0, 60), n: voti[o.id].length })).sort((a, b) => b.n - a.n).slice(0, 20);
-  I.PannelloVoti = function PannelloVoti({ voto, risultati, voti, M, ed, admin, azzera, nuova, vai, chiudi }) {
-    const attiva = voto && voto.stato === 'attiva', lista = attiva ? I.classifica(M, voti) : (risultati ? risultati.classifica : []);
+  I.PannelloVoti = function PannelloVoti({ voto, risultati, voti, M, ed, admin, azzera, nuova, vai, chiudi, invio }) {
+    const [quanti, setQuanti] = useState(3);
+    const attiva = voto && voto.stato === 'attiva', lista = attiva ? I.classifica(M, voti) : (risultati ? risultati.classifica : []), porta = !attiva && ed && invio && lista.length > 0, n = Math.min(quanti, lista.length);
     return html`<aside className="pann"><header><b>${attiva ? 'Votazione' : 'Risultati'}</b><${Info} id="voto" /><span className="sp" /><${Chiudi} chiudi=${chiudi} /></header>
       ${attiva ? html`<p className="muted small">${ed ? 'Votazione in corso: un clic su un oggetto aggiunge o toglie il tuo voto.' : 'Votazione in corso: vota chi modifica la lavagna. I risultati arrivano alla fine.'}</p>` : risultati ? html`<p className="small"><b>Votazione del ${U.dataOra(risultati.il)}</b> - ${risultati.partecipanti} ${risultati.partecipanti === 1 ? 'partecipante' : 'partecipanti'}, ${risultati.totale} ${risultati.totale === 1 ? 'voto' : 'voti'}</p>` : html`<p className="muted small">Nessuna votazione ancora. ${ed ? 'Premi Vota per avviarne una.' : ''}</p>`}
-      <div className="plista">${lista.length ? lista.map((r, i) => html`<button key=${r.id} className="pvoto" onClick=${() => vai(r.id)}><b>${i + 1}</b><span className="pv-t">${r.testo}</span><span className="chip">${r.n}</span></button>`) : (attiva ? html`<p className="muted small">Ancora nessun voto.</p>` : null)}</div>
+      <div className="plista">${lista.length ? lista.map((r, i) => html`<button key=${r.id} className=${'pvoto' + (porta && i >= n ? ' oltre' : '')} onClick=${() => vai(r.id)}><b>${i + 1}</b><span className="pv-t">${r.testo}</span><span className="chip">${r.n}</span></button>`) : (attiva ? html`<p className="muted small">Ancora nessun voto.</p>` : null)}</div>
+      ${porta ? html`<${I.InvioVoti} key=${risultati.il} lista=${lista} quanti=${n} setQuanti=${setQuanti} M=${M} ...${invio} />` : null}
       ${ed && !attiva ? html`<button className="btn sm pri" onClick=${nuova}><${Ico} n="star" />Nuova votazione</button>` : null}
       ${admin && !attiva ? html`<button className="btn sm" onClick=${azzera}>Azzera tutti i voti</button>` : null}</aside>`;
   };
@@ -78,7 +80,7 @@
     return html`<${NodeToolbar} nodeId=${n.id} isVisible=${true} position=${Position.Top} offset=${12}><div className="barra-ogg nodrag nopan">
       ${blocc && ed ? html`<button className="btn sm" onClick=${() => a.blocca(false)}><${Ico} n="unlock" />Sblocca</button>` : stile}
       ${link ? html`<button className="bo" title="Apri il link" aria-label="Apri il link" onClick=${() => { const u = I.urlSicuro(link); if (u) window.open(u, '_blank', 'noopener,noreferrer'); }}><${Ico} n="link" /></button>` : null}
-      <span className="gr">${c.commenta ? html`<button className="bo" title="Commenta" aria-label="Commenta" onClick=${() => c.apriCommenti(o.id, true)}><${Ico} n="chat" /></button>` : null}
+      <span className="gr">${a.mandaZeno && ed && !blocc && o.tipo === 'postit' && !(o.zeno && o.zeno.legame) && (o.testo || '').trim() ? html`<button className="bo" title="Manda a zeno" aria-label="Manda a zeno" onClick=${a.mandaZeno}><${Ico} n="send" /></button>` : null}${c.commenta ? html`<button className="bo" title="Commenta" aria-label="Commenta" onClick=${() => c.apriCommenti(o.id, true)}><${Ico} n="chat" /></button>` : null}
       ${ed && !blocc ? html`<button className="bo" title="Duplica" aria-label="Duplica" onClick=${a.duplica}><${Ico} n="copy" /></button><button className="bo rosso" title="Elimina" aria-label="Elimina" onClick=${a.elimina}><${Ico} n="trash" /></button>` : null}
       <button className="bo" title="Altro" aria-label="Altro" data-pop="" onClick=${(e) => a.menuAltro(e.currentTarget)}><${Ico} n="more" /></button><${Info} id="oggetti" /></span>
     </div><//>`;
@@ -88,6 +90,7 @@
     const c = useContext(I.Ctx);
     return html`<${NodeToolbar} nodeId=${ids} isVisible=${true} position=${Position.Top} offset=${12}><div className="barra-ogg nodrag nopan">
       <b className="bsel-n">${nOggetti} oggetti</b>
+      ${c.ed && a.mandaZeno ? html`<button className="btn sm pri" onClick=${a.mandaZeno}>Manda a zeno</button>` : null}
       ${c.ed ? html`<button className="bo" title=${raggruppati ? 'Separa' : 'Raggruppa'} aria-label=${raggruppati ? 'Separa' : 'Raggruppa'} onClick=${raggruppati ? a.separa : a.raggruppa}><${Ico} n=${raggruppati ? 'ungroup' : 'group'} /></button>
       <button className="bo" title=${bloccati ? 'Sblocca' : 'Blocca'} aria-label=${bloccati ? 'Sblocca' : 'Blocca'} onClick=${a.bloccaSblocca}><${Ico} n=${bloccati ? 'unlock' : 'lock'} /></button>
       <${I.Tendina} titolo="Allinea e distribuisci" icona="alignL"><div className="tm-pann"><p className="tet">Allinea</p><div className="riga">${[['sx', 'alignL', 'a sinistra'], ['cx', 'alignC', 'al centro'], ['dx', 'alignR', 'a destra'], ['su', 'alignT', 'in alto'], ['cm', 'alignM', 'al centro in verticale'], ['giu', 'alignB', 'in basso']].map(([k, ic, n]) => html`<button key=${k} className="bo" title=${'Allinea ' + n} aria-label=${'Allinea ' + n} onClick=${() => a.allinea(k)}><${Ico} n=${ic} /></button>`)}</div>

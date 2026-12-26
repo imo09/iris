@@ -205,7 +205,7 @@
   /* copia con id nuovi, spostata di (dx, dy); rimappa gruppi e connettori; aggiunge, se richiesto, la cornice contenitore (piano 261) */
   I.istanzia = (fonte, dx, dy, uid, opz) => {
     const t = typeof fonte.fai === 'function' ? fonte.fai() : fonte, mappa = {}, gr = {};
-    const oggetti = t.oggetti.map((o, i) => { const id = uid(); mappa[o.id] = id; const n = Object.assign({}, o, { id, x: o.x + (dx || 0), y: o.y + (dy || 0), z: o.tipo === 'cornice' ? 0 : (o.z || i + 1) }); delete n.voti; if (o.gruppo) { gr[o.gruppo] = gr[o.gruppo] || uid(); n.gruppo = gr[o.gruppo]; } return n; });
+    const oggetti = t.oggetti.map((o, i) => { const id = uid(); mappa[o.id] = id; const n = Object.assign({}, o, { id, x: o.x + (dx || 0), y: o.y + (dy || 0), z: o.tipo === 'cornice' ? 0 : (o.z || i + 1) }); delete n.voti; delete n.zeno; /* una copia non è l'attività di zeno a cui l'originale è collegato */ if (o.gruppo) { gr[o.gruppo] = gr[o.gruppo] || uid(); n.gruppo = gr[o.gruppo]; } return n; });
     const connettori = t.connettori.map((e) => Object.assign({}, e, { id: uid(), da: mappa[e.da], a: mappa[e.a] }));
     if (opz && typeof opz.contenitore === 'string' && oggetti.length) {
       const b = (o) => ({ x0: o.x, y0: o.y - (o.tipo === 'cornice' ? 34 : 0), x1: o.x + o.w, y1: o.y + o.h });
@@ -235,7 +235,7 @@
       if (a.tipo === 'testo') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y + a.h * 0.3) + '" width="' + Lg(a.w * 0.7) + '" height="' + Math.max(2, a.h * k * 0.35).toFixed(1) + '" rx="1" fill="#5E6C76" opacity=".45"/>';
       if (a.tipo === 'emoji') s += '<circle cx="' + X(a.x + a.w / 2) + '" cy="' + Y(a.y + a.h / 2) + '" r="' + Lg(a.w * 0.4) + '" fill="#F6E3A6"/>';
       if (a.tipo === 'scala') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y + a.h * 0.35) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h * 0.35) + '" rx="2" fill="#F6E3A6"/>';
-      if (a.tipo === 'immagine' || a.tipo === 'allegato' || a.tipo === 'link') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h) + '" rx="2" fill="#DCE2E0"/>';
+      if (a.tipo === 'immagine' || a.tipo === 'allegato' || a.tipo === 'link' || a.tipo === 'scheda') s += '<rect x="' + X(a.x) + '" y="' + Y(a.y) + '" width="' + Lg(a.w) + '" height="' + Lg(a.h) + '" rx="2" fill="#DCE2E0"/>';
     });
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="100%">' + s + '</svg>';
   };

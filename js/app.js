@@ -175,7 +175,11 @@
       { ruolo: 'lettore', utente: 'p-marco', icona: 'eye', desc: 'Guarda, commenta ed esporta, senza modificare' }
     ],
     semina, sceltaNuovo, introHome, decoraHome, benvenuto: true,
-    creaContenuto: async (d, scelta) => { if (scelta && scelta.esempio) return esempioCompleto(d); const c = contenutoDa(scelta); if (c) await scrivi(d.id, c); },
+    creaContenuto: async (d, scelta) => {
+      if (scelta && scelta.esempio) return esempioCompleto(d); const c = contenutoDa(scelta); if (c) await scrivi(d.id, c);
+      /* la board gemella in zeno: se non riesce la lavagna resta, e si dice */
+      if (scelta && scelta.gemella) try { await I.zeno.creaGemella(d, scelta.gemella); } catch (e) { UI.errore(new Error('Lavagna creata, board gemella no: ' + (e.message || 'riprova'))); }
+    },
     apri: (doc, el) => I.apriLavagna(doc, el),
     /* con il server, all'uscita e quando la sessione non c'è più: via dal dispositivo anche gli appunti copiati e le anteprime delle lavagne */
     pulisci: async () => { I.svuotaAppunti(); for (const k of await N.KV.chiavi('ianteprima:')) await N.KV.del(k); },
@@ -186,6 +190,7 @@
     },
     importaContenuto: async (d, c) => {
       let cont; if (c.contenuto) cont = c.contenuto; else { const tmp = new Y.Doc(); Y.applyUpdate(tmp, I.deb64(c.stato)); cont = I.modello(tmp, { senzaUndo: true }).tutto(); tmp.destroy(); }
+      cont.oggetti = (cont.oggetti || []).map((o) => { const n = Object.assign({}, o); if (n.tipo !== 'scheda') delete n.zeno; return n; }); /* una lavagna importata non eredita i collegamenti */
       for (const o of cont.oggetti) { if (o.file && c.file && c.file[o.file]) { const dati = c.file[o.file], mime = (dati.match(/^data:([^;,]+)/) || [])[1] || 'application/octet-stream'; const f = await D.file.carica(d.id, dati, o.nome || (o.tipo === 'immagine' ? 'immagine' : 'file'), mime); o.file = f.id; } }
       await scrivi(d.id, cont);
       for (const k of (c.commenti || [])) await D.iris.commenta(d.id, k.oggetto, k.testo);

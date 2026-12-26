@@ -479,11 +479,13 @@ const MIEI = '(SELECT id FROM documenti WHERE proprietario = ?1 UNION SELECT doc
 const TIPI_LEGAME = { postit: [1, 1, 'editor', 'editor'], voto: [1, 1, 'editor', 'editor'], scheda: [1, 2, 'editor', 'lettore'], lavagna: [0, 2, 'lettore', 'editor'], coppia: [0, 0, 'editor', 'editor'] };
 const presenza = (v, regola) => regola === 2 || !!v === !!regola;
 /* i legami che rispettano una condizione, con i due documenti e il ruolo che la persona (?1) ha su ciascuno */
-const legamiDove = (env, uid, cond, ...p) => tutti(env, 'SELECT g.*, l.titolo AS l_titolo, l.eliminato AS l_eliminato, CASE WHEN l.proprietario = ?1 THEN \'admin\' ELSE ml.ruolo END AS l_ruolo, b.titolo AS b_titolo, b.eliminato AS b_eliminato, CASE WHEN b.proprietario = ?1 THEN \'admin\' ELSE mb.ruolo END AS b_ruolo ' +
+const legamiDove = (env, uid, cond, ...p) => tutti(env, 'SELECT g.*, l.titolo AS l_titolo, l.eliminato AS l_eliminato, l.modificato AS l_modificato, CASE WHEN l.proprietario = ?1 THEN \'admin\' ELSE ml.ruolo END AS l_ruolo, b.titolo AS b_titolo, b.eliminato AS b_eliminato, b.modificato AS b_modificato, CASE WHEN b.proprietario = ?1 THEN \'admin\' ELSE mb.ruolo END AS b_ruolo ' +
   'FROM legami g JOIN documenti l ON l.id = g.lavagna JOIN documenti b ON b.id = g.board LEFT JOIN membri ml ON ml.documento = l.id AND ml.utente = ?1 LEFT JOIN membri mb ON mb.documento = b.id AND mb.utente = ?1 WHERE ' + cond + ' ORDER BY g.il, g.rowid', uid, ...p);
 /* un legame come lo vede una persona: del documento che non può aprire resta solo l'identificativo, con cui può chiedere l'accesso */
-const capo = (id, titolo, ruolo, eliminato) => livello(ruolo) >= 0 ? { id, titolo, ruolo, eliminato: !!eliminato } : { id, titolo: null, ruolo: null, eliminato: false };
-const vistaLegame = (g) => ({ id: g.id, tipo: g.tipo, lavagna: capo(g.lavagna, g.l_titolo, g.l_ruolo, g.l_eliminato), oggetto: g.oggetto, board: capo(g.board, g.b_titolo, g.b_ruolo, g.b_eliminato), elemento: g.elemento, chi: g.chi, il: g.il, sospeso: !!g.sospeso });
+const capo = (id, titolo, ruolo, eliminato, modificato) => livello(ruolo) >= 0 ? { id, titolo, ruolo, eliminato: !!eliminato, modificato } : { id, titolo: null, ruolo: null, eliminato: false, modificato: null };
+const vistaLegame = (g) => ({ id: g.id, tipo: g.tipo, lavagna: capo(g.lavagna, g.l_titolo, g.l_ruolo, g.l_eliminato, g.l_modificato), oggetto: g.oggetto, board: capo(g.board, g.b_titolo, g.b_ruolo, g.b_eliminato, g.b_modificato), elemento: g.elemento, chi: g.chi, il: g.il, sospeso: !!g.sospeso });
+/* a chi ha aperto un documento collegato a questo: gli accessi sono cambiati, le schede chiuse si possono rileggere */
+const avvisaLegati = async (c, docId) => avvisaDoc(c, (await tutti(c.env, 'SELECT DISTINCT CASE WHEN lavagna = ?1 THEN board ELSE lavagna END AS id FROM legami WHERE lavagna = ?1 OR board = ?1 LIMIT 20', docId)).map((x) => x.id), 'legami');
 /* un documento da scrivere, della app giusta */
 async function scriveApp(c, docId, app, minimo) { const x = await scrive(c, docId, minimo); if (x.d.app !== app) throw new Err('app', app === 'iris' ? 'Serve una lavagna di iris' : 'Serve una board di zeno'); return x; }
 /* chi ha aperto uno dei documenti viene a sapere che i suoi legami (o le richieste di accesso) sono cambiati. Un avviso che non parte non ferma nulla */
@@ -1072,7 +1074,7 @@ const API = {
     const p = await uno(c.env, 'SELECT p.email FROM profili p WHERE p.id = ?2 AND EXISTS (SELECT 1 FROM legami g JOIN documenti x ON x.id = CASE WHEN g.lavagna = ?3 THEN g.board ELSE g.lavagna END WHERE (g.lavagna = ?3 OR g.board = ?3) AND x.id IN ' + MIEI + ')' +
       ' AND EXISTS (SELECT 1 FROM documenti x WHERE x.id IN ' + MIEI + ' AND (x.proprietario = p.id OR EXISTS (SELECT 1 FROM membri m WHERE m.documento = x.id AND m.utente = p.id)))', u.id, persona, d.id);
     if (!p) throw new Err('assente', 'Questa persona non è in un documento collegato');
-    const x = await API['condivisione.invita'](c, d.id, p.email, ruolo); await fai(c.env, 'DELETE FROM richieste WHERE documento = ? AND utente = ?', d.id, persona); return { diretto: x.diretto, inviata: x.inviata };
+    const x = await API['condivisione.invita'](c, d.id, p.email, ruolo); await fai(c.env, 'DELETE FROM richieste WHERE documento = ? AND utente = ?', d.id, persona); if (x.diretto) await avvisaLegati(c, d.id); return { diretto: x.diretto, inviata: x.inviata };
   },
   /* chi incontra un documento che non può aprire chiede l'accesso: lo vedono i suoi Admin, dentro l'app. La risposta non dice nulla del documento */
   'accessi.chiedi': async (c, docId) => {
@@ -1102,7 +1104,7 @@ const API = {
     const x = await uno(c.env, ruolo ? 'DELETE FROM richieste WHERE documento = ?1 AND utente = ?2 AND stato = \'chiesta\' RETURNING utente' : 'UPDATE richieste SET stato = \'rifiutata\', il = ?3 WHERE documento = ?1 AND utente = ?2 AND stato = \'chiesta\' RETURNING utente', ...[d.id, persona].concat(ruolo ? [] : [ora()])); if (!x) throw new Err('assente', 'La richiesta non c\'è più');
     if (ruolo) {
       const p = await uno(c.env, 'SELECT nome, email FROM profili WHERE id = ?', persona); if (!p) throw new Err('assente', 'Questa persona non c\'è più');
-      await mettiMembro(c.env, d.id, persona, ruolo).run(); await annota(c.env, d.id, u, veste, 'invita', 'Richiesta di accesso di ' + chiama(p) + ' accettata, come ' + NOME_RUOLO[ruolo]); await ruoliCambiati(c, d.id);
+      await mettiMembro(c.env, d.id, persona, ruolo).run(); await annota(c.env, d.id, u, veste, 'invita', 'Richiesta di accesso di ' + chiama(p) + ' accettata, come ' + NOME_RUOLO[ruolo]); await ruoliCambiati(c, d.id); await avvisaLegati(c, d.id);
     }
     await avvisaDoc(c, [d.id], 'richieste');
   }

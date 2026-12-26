@@ -15,6 +15,11 @@
   I.colore = (c, pred) => (typeof c === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c) ? c : pred);
   I.urlSicuro = (u) => { if (typeof u !== 'string' || u.length > 2000) return ''; try { const x = new URL(u); return /^(https?|mailto):$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } };
   const LATI = ['t', 'r', 'b', 'l', 'auto'], STILI = ['continua', 'tratteggiata', 'puntinata'], ALL = ['sinistra', 'centro', 'destra'], LIM = 1e7;
+  /* riferimento a un'attività di zeno: solo id ben formati; `legame` dice che è collegata, owner e scade che cosa mostrare, via che non c'è più */
+  const idZ = (x) => (typeof x === 'string' && /^[\w-]{1,64}$/.test(x) ? x : '');
+  const pulisciZeno = (z) => { if (!z || typeof z !== 'object' || Array.isArray(z) || !idZ(z.board) || !idZ(z.elemento)) return undefined; const n = { board: z.board, elemento: z.elemento }; if (idZ(z.legame)) n.legame = z.legame; ['owner', 'scade', 'via'].forEach((k) => { if (z[k] === true) n[k] = true; }); return n; };
+  /* quanto spazio prende in fondo a un post-it il segno "in zeno": una riga, due con owner o scadenza */
+  I.altoZeno = (z) => (!z ? 0 : z.legame && !z.via && (z.owner || z.scade) ? 42 : 22);
   I.pulisciOggetto = (id, v) => {
     if (!v || typeof v !== 'object' || Array.isArray(v) || !I.TIPI || !Object.prototype.hasOwnProperty.call(I.TIPI, v.tipo)) return { id, tipo: 'testo', x: fin(v && v.x, -LIM, LIM, 0), y: fin(v && v.y, -LIM, LIM, 0), w: 260, h: 44, testo: '' };
     const o = Object.assign({}, v, { id }), t = o.tipo, anc = t === 'ancora';
@@ -28,6 +33,8 @@
     metti(o, 'voti', Array.isArray(o.voti) ? o.voti.filter((u) => typeof u === 'string').slice(0, 500) : undefined);
     if (t === 'forma') o.forma = fra(o.forma, (I.FORME || []).map((f) => f[0])) || 'rett';
     if (t === 'link') o.url = I.urlSicuro(o.url);
+    metti(o, 'zeno', ['postit', 'testo', 'forma', 'link', 'allegato'].indexOf(t) >= 0 ? pulisciZeno(o.zeno) : undefined);
+    if (t === 'scheda') { o.board = idZ(o.board); o.elemento = idZ(o.elemento); }
     if (t === 'emoji') o.emoji = str(o.emoji, 16) || '';
     if (t === 'allegato') { o.mime = typeof o.mime === 'string' && /^[\w.+-]{1,60}\/[\w.+-]{1,80}$/.test(o.mime) ? o.mime : 'application/octet-stream'; o.dimensione = fin(o.dimensione, 0, 1e12, 0); o.nome = o.nome || 'file'; }
     if (t === 'disegno') { o.punti = typeof o.punti === 'string' && o.punti.length < 200000 && /^[-\d., e]*$/.test(o.punti) ? o.punti : '0,0 0.1,0'; o.spessore = fin(o.spessore, 0.5, 64, 4); o.opacita = fin(o.opacita, 0.05, 1, 1); o.w0 = fin(o.w0, 1, 20000, o.w); o.h0 = fin(o.h0, 1, 20000, o.h); }
