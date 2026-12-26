@@ -1,0 +1,1 @@
+nautargo - {{ .Nome }} ti ha invitato come {{ .Ruolo }} su {{ .Titolo }}, {{ .App }}. Apri il documento: {{ .Link }} Il link apre il documento. Per entrare con il tuo ruolo scegli "Accedi per modificare" nella pagina: riceverai un codice a questo indirizzo. Se non conosci chi ti invita, ignora questa email. Email automatica inviata da noreply@nautargo.com: non rispondere.

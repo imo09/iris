@@ -36,7 +36,8 @@ const ASSETS = [
   'nucleo/aiuto.js',
   'nucleo/avvio.js',
   'nucleo/config.js',
-  'nucleo/dati.js', 'nucleo/dati-nuvola.js',
+  'nucleo/dati-nuvola.js',
+  'nucleo/dati.js',
   'nucleo/kv.js',
   'nucleo/privacy.css',
   'nucleo/servizio.js',
@@ -44,6 +45,7 @@ const ASSETS = [
   'nucleo/stile.css',
   'nucleo/ui.js',
   'nucleo/util.js',
+  'privacy.html',
   'vendor/iris-lib.js',
   'vendor/xyflow.css',
   'versione.js'

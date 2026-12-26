@@ -61,6 +61,8 @@
 .mh { width: 10px !important; height: 10px !important; opacity: 0; transition: opacity .15s; }
 .react-flow__node:hover .mh, .react-flow__node.selected .mh, .react-flow.connecting .mh { opacity: 1; }
 .in-voto .mh { display: none; }
+/* chi non modifica (Lettore, chi legge con un link) non collega: i pallini restano al loro posto, per le linee, ma non si vedono */
+.lav.sola .mh { opacity: 0 !important; pointer-events: none; }
 .rh { width: 9px !important; height: 9px !important; border-radius: 2px; background: var(--sup) !important; border: 1.5px solid var(--acc) !important; }
 .rl { border-color: var(--acc) !important; }
 .esporta .mh, .esporta .react-flow__resize-control, .esporta .segni .ncom, .esporta .lucchetto, .esporta .alone, .esporta .g-cont { display: none !important; }
@@ -147,12 +149,16 @@
 .reaz-menu { display: flex; gap: 2px; } .reaz-menu .bo { font-size: 20px; }
 .suggerimento { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); margin: 0 auto; width: fit-content; z-index: 4; color: var(--muted); background: var(--sup); border: 1px dashed var(--line); border-radius: 12px; padding: 16px 22px; pointer-events: none; text-align: center; max-width: min(360px, calc(100% - 32px)); }
 .suggerimento p { margin: 0; } .sug-az { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; pointer-events: auto; } .sug-az .btn { color: var(--fg); }
+/* chi legge con un link: stato del collegamento. Al centro finché la lavagna non c'è, in basso a sinistra quando si vede già */
+.stato-osp { position: absolute; left: 14px; bottom: 14px; z-index: 7; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; max-width: min(440px, calc(100% - 28px)); background: var(--sup); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; box-shadow: var(--ombra); font-size: 14px; }
+.stato-osp p { margin: 0; flex: 1 1 220px; } .stato-osp.centro { left: 0; right: 0; bottom: auto; top: 50%; transform: translateY(-50%); margin: 0 auto; width: fit-content; max-width: min(400px, calc(100% - 32px)); justify-content: center; text-align: center; padding: 16px 22px; }
 .bvoto { position: absolute; left: 0; right: 0; margin: 0 auto; width: fit-content; bottom: 18px; z-index: 6; background: var(--ink, #0E1D2A); color: #EEF2F1; border-radius: 22px; padding: 6px 6px 6px 18px; display: flex; gap: 6px 10px; align-items: center; box-shadow: var(--ombra); font-size: 14px; max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center; }
 [data-tema=scuro] .bvoto { background: #E9EDEC; color: #0E1D2A; } .bv-fin { font-size: 13px; }
 .bvoto .btn { background: none; color: #EEF2F1; border-color: rgba(238, 242, 241, .6); } .bvoto .btn.pri { background: #E8A867; border-color: #E8A867; color: #0E1D2A; }
 [data-tema=scuro] .bvoto .btn { color: #0E1D2A; border-color: rgba(14, 29, 42, .6); } [data-tema=scuro] .bvoto .btn.pri { background: #0E1D2A; border-color: #0E1D2A; color: #EEF2F1; }
 .bvoto .btn:hover { filter: brightness(1.1); background: rgba(127, 140, 150, .18); } .bvoto .btn.pri:hover { background: #E8A867; } [data-tema=scuro] .bvoto .btn.pri:hover { background: #0E1D2A; }
 .segui-pill { position: absolute; left: 0; right: 0; margin: 0 auto; width: fit-content; max-width: calc(100% - 16px); top: 12px; z-index: 9; background: var(--sup); border: 2px solid var(--acc); border-radius: 999px; padding: 4px 6px 4px 14px; display: flex; gap: 8px; align-items: center; box-shadow: var(--ombra); font-size: 14px; }
+.segui-pill .sp-tx { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .segui-pill .btn { flex: 0 0 auto; } /* sempre su una riga: un nome lungo si accorcia */
 .lav.seguendo::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--col-seguito, var(--acc)); pointer-events: none; z-index: 8; }
 .drop-msg { position: absolute; inset: 8px; border: 2px dashed var(--acc); border-radius: 14px; display: flex; align-items: center; justify-content: center; color: var(--acct); font-weight: 600; background: rgba(201, 154, 78, .08); z-index: 9; pointer-events: none; }
 .barra-zoom { display: flex; align-items: center; gap: 2px; background: var(--sup); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--ombra); padding: 3px; } .barra-zoom .pct { min-width: 54px; }
@@ -169,6 +175,11 @@
 .cursore span { color: #fff; font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px; margin: 18px 0 0 -6px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
 .reaz { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; animation: sale 2.5s ease-out forwards; } .reaz b { font-size: 32px; line-height: 1; } .reaz small { font-size: 11px; background: var(--sup); border-radius: 999px; padding: 0 6px; color: var(--fg); }
 @keyframes sale { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -80px; } }
+/* l'etichetta del cursore si tocca ("Vai da"); non mentre si disegna, si vota, si trascina o si presenta, dove ruberebbe il gesto */
+.cursore span { pointer-events: auto; cursor: pointer; } .lav.disegna .cursore span, .lav.in-voto .cursore span, .lav.presenta .cursore span, .strato.muove .cursore span { pointer-events: none; }
+/* lampo sul cursore raggiunto con "Vai da": due anelli che si allargano dalla punta, nel colore della persona */
+.cursore.lampo { z-index: 21; } .lampo-c { position: absolute; left: -18px; top: -18px; width: 40px; height: 40px; border-radius: 50%; border: 3px solid currentColor; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .8), inset 0 0 0 1.5px rgba(255, 255, 255, .8); pointer-events: none; animation: lampo-c .7s ease-out 2 both; }
+@keyframes lampo-c { from { transform: scale(.25); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
 
 /* pannelli */
 .pann { position: absolute; top: 0; right: 0; bottom: 0; width: 340px; background: var(--sup); border-left: 1px solid var(--line); z-index: 7; display: flex; flex-direction: column; padding: 0 14px 14px; box-shadow: var(--ombra); gap: 4px; }
@@ -201,8 +212,17 @@
 .tp-det { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; } .tp-grande { max-width: 640px; aspect-ratio: 640 / 380; background: var(--sup2); border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; }
 .tp-var { display: flex; gap: 10px; flex-wrap: wrap; } .tp-var button { width: 160px; border: 2px solid var(--line2); background: none; border-radius: 10px; padding: 4px; cursor: pointer; color: var(--fg); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: left; } .tp-var button.on { border-color: var(--acc); background: var(--accb); }
 .tp-mio .btn { align-self: flex-start; }
+.tp-es { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 18px 0 0; padding-top: 10px; border-top: 1px solid var(--line2); font-size: 14px; } .tp-es .btn { padding: 0 6px; font-size: 14px; }
 .tp-home { display: flex; flex-direction: column; gap: 6px; } .tp-home-t { display: flex; justify-content: space-between; align-items: center; } .tp-home-t .sez { margin: 0; }
 .tp-home-l { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; } .tp-picc { flex: 0 0 200px; } .tp-picc .tp-pv { aspect-ratio: 200 / 120; }
+/* benvenuto a home vuota: partenze grandi ed esempio completo su richiesta */
+.bv { display: flex; flex-direction: column; gap: 16px; background: var(--sup); border: 1px solid var(--line); border-radius: 16px; padding: 22px; max-width: 100%; }
+.bv-testa h2 { font-size: 22px; margin: 0 0 4px; } .bv-testa p { margin: 0; }
+.bv-l { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.bv-p { border-color: var(--line2); padding: 8px; gap: 2px; } .bv-p b { font-size: 15px; margin-top: 6px; }
+.bv-piu { display: flex; align-items: center; justify-content: center; color: var(--acct); border: 1.5px dashed var(--bordo); } .bv-piu .ico { width: 36px; height: 36px; }
+.bv-piede { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; } .bv-piede > .btn { align-self: center; }
+.bv-es { flex: 1 1 380px; display: flex; gap: 10px 14px; align-items: center; background: var(--accb); border-radius: 12px; padding: 10px 12px 10px 16px; } .bv-es p { margin: 0; flex: 1; font-size: 14px; }
 .dico.conanteprima { width: 64px; height: 40px; border-radius: 6px; border: 1px solid var(--line2); background: var(--sup2); overflow: hidden; padding: 0; } .dico.conanteprima svg, .dico.conanteprima img { width: 100%; height: 100%; display: block; }
 
 @media (max-width: 720px) {
@@ -212,12 +232,17 @@
   .azlav { top: 10px; right: 10px; max-width: calc(100% - 20px); } .con-pann .azlav { right: 10px; } .con-pann .react-flow__panel.bottom.right { margin-right: 12px; }
   .pann { width: 100%; top: auto; height: 62%; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; }
   .bvoto { bottom: 76px; font-size: 13px; border-radius: 16px; padding: 8px 10px; } .bpres { bottom: 76px; }
+  .stato-osp:not(.centro) { left: 10px; right: 10px; top: 58px; bottom: auto; max-width: none; } /* in alto, sotto le azioni: in basso ci sono lo zoom e la banda della votazione */
+  /* la pillola "Stai seguendo" o "sta presentando" scende sotto le azioni (due righe per chi collabora, una per chi legge con un link),
+     e l'avviso del collegamento sotto la pillola: nessuno copre l'altro */
+  .segui-pill { top: 88px; } .lav.osp .segui-pill { top: 52px; } .segui-pill ~ .stato-osp:not(.centro) { top: 102px; }
   /* le tendine di Timer e Reazioni si allineano alla barra delle azioni, così non escono dallo schermo */
   .azlav .tend { position: static; } .azlav .tpanel { top: calc(100% + 6px); right: 0; left: auto; max-width: 100%; }
   .tp-cat { margin-right: 46px; } /* spazio per la X di chiusura */
   .modale.grande { height: 94vh; } .tp-wrap { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .tp-cat { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line2); padding: 8px; } .tp-cat button { white-space: nowrap; flex: 0 0 auto; } .tp-cat .ey { display: none; }
   .tp-griglia { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tp-testa { grid-template-columns: 1fr; }
+  .bv { padding: 16px 12px; } .bv-l { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .bv-piede > .btn { align-self: stretch; flex: 1 1 100%; } .bv-es { flex-direction: column; align-items: stretch; padding: 12px; }
 }
 
 /* home: la fascia dei template non allarga la pagina */
@@ -240,5 +265,5 @@
 }
 /* riduci movimento (B2): niente lampeggi, niente emoji che salgono, cursori senza scia */
 @media (prefers-reduced-motion: reduce) {
-  .timer-pill.lamp { animation: none; background: var(--badb); color: var(--bad); } .reaz { animation: none; } .cursore { transition: none; } .mh { transition: none; } .react-flow__node-ancora .anc { transition: none; }
+  .timer-pill.lamp { animation: none; background: var(--badb); color: var(--bad); } .reaz { animation: none; } .cursore { transition: none; } .lampo-c { animation: none; } .mh { transition: none; } .react-flow__node-ancora .anc { transition: none; }
 }

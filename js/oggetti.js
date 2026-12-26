@@ -109,6 +109,8 @@
   const TIPI_FILE = [[/^pdf$/, 'PDF', '#B4544A'], [/^(docx?|odt|rtf)$/, 'DOC', '#4E7FA6'], [/^(xlsx?|ods|csv)$/, 'XLS', '#2F9184'], [/^(pptx?|odp)$/, 'PPT', '#C99A4E'], [/^(zip|rar|7z)$/, 'ZIP', '#5E6C76'], [/^(txt|md)$/, 'TXT', '#5E6C76']];
   I.tipoFile = (nome) => { const e = (String(nome).split('.').pop() || '').toLowerCase(); const t = TIPI_FILE.find((x) => x[0].test(e)); return t ? { sigla: t[1], colore: t[2] } : { sigla: 'FILE', colore: '#7D8C95' }; };
   I.scaricaFile = async (o) => { try { const u = await D.file.url(o.file); if (!u) throw new Error('File non disponibile'); U.scarica(await (await fetch(u)).blob(), o.nome || 'file'); } catch (e) { UI.errore(e); } };
+  /* scaricare un allegato porta un file fuori dalla lavagna: chi legge con un link ne vede nome, tipo e peso, senza il pulsante */
+  /* l'allegato è contenuto: lo scarica chiunque veda la lavagna, anche chi legge con un link (che però non esporta la lavagna) */
   const Allegato = memo((p) => { const d = p.data, t = I.tipoFile(d.nome);
     return html`<${Guscio} ...${p} classe="allegato" min=${[200, 60]}><div className="al-in" onDoubleClick=${() => I.scaricaFile(d)}><span className="al-tipo" style=${{ background: t.colore }}>${t.sigla}</span><span className="al-tx"><b title=${d.nome}>${d.nome}</b><small className="muted">${U.peso(d.dimensione || 0)}</small></span><button className="btn sm nodrag" title="Scarica" aria-label="Scarica" onClick=${(e) => { e.stopPropagation(); I.scaricaFile(d); }}><${Ico} n="down" /></button></div><//>`; });
   const dominio = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
@@ -135,7 +137,7 @@
       <div className="sc-top"><${TestoMod} id=${p.id} data=${d} campo="domanda" w=${w} h=${h} classe="sc-q" stile=${{ fontWeight: 600, fontSize: '15px', textAlign: 'left' }} /><span className="sc-n muted">${n} ${n === 1 ? 'risposta' : 'risposte'}</span></div>
       <div className="sc-barra nodrag" ref=${barra} onPointerDown=${(e) => { if (puo && !e.target.closest('.sc-av')) { c.rispondi(p.id, valDa(e)); } }}>
         ${ordine.map((u) => html`<span key=${u} className=${'sc-av' + (u === c.io ? ' mio' : '')} style=${{ left: (tutti[u] * 100) + '%', top: 'calc(50% + ' + dy[u] + 'px)' }} title=${N.Shell.nome(u)}
-          onPointerDown=${u === c.io ? giu : undefined} onPointerMove=${u === c.io ? muovi : undefined} onPointerUp=${u === c.io ? su : undefined} dangerouslySetInnerHTML=${{ __html: UI.avatar(N.Shell.profiloDi(u), 26) }} />`)}</div>
+          onPointerDown=${u === c.io ? giu : undefined} onPointerMove=${u === c.io ? muovi : undefined} onPointerUp=${u === c.io ? su : undefined} dangerouslySetInnerHTML=${{ __html: UI.avatar(I.persona(u), 26) }} />`)}</div>
       <div className="sc-et"><${TestoMod} id=${p.id} data=${d} campo="sinistra" w=${w} h=${h} stile=${{ fontSize: '12.5px', textAlign: 'left' }} /><span className="muted">Neutrale</span><${TestoMod} id=${p.id} data=${d} campo="destra" w=${w} h=${h} stile=${{ fontSize: '12.5px', textAlign: 'right' }} /></div>
       ${puo && ris[c.io] != null ? html`<button className="btn sm link nodrag sc-togli" onClick=${() => c.rispondi(p.id, null)}>Togli la mia risposta</button>` : null}<//>`;
   });

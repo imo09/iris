@@ -11,20 +11,28 @@
     "bindings": [{ "name": "DOC", "class_name": "Documento" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Documento"] }],
-  // freni: richieste di codice e tentativi di accesso per indirizzo IP, chiamate per persona
+  // pulizia regolare di ciò che è scaduto (sessioni, codici, contatori, invii): una volta all'ora
+  "triggers": { "crons": ["23 * * * *"] },
+  // freni: richieste di codice e tentativi di accesso per indirizzo IP, chiamate per persona,
+  // prove di password (per indirizzo IP all'accesso, per persona al cambio), lasciapassare (per persona chi lo chiede, per indirizzo IP chi lo usa)
   "ratelimits": [
     { "name": "FRENO_CODICI", "namespace_id": "4101", "simple": { "limit": 5, "period": 60 } },
     { "name": "FRENO_ACCESSO", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } },
-    { "name": "FRENO", "namespace_id": "4103", "simple": { "limit": 600, "period": 60 } }
+    { "name": "FRENO", "namespace_id": "4103", "simple": { "limit": 600, "period": 60 } },
+    { "name": "FRENO_ENTRA", "namespace_id": "4104", "simple": { "limit": 10, "period": 60 } },
+    { "name": "FRENO_PASSA", "namespace_id": "4105", "simple": { "limit": 20, "period": 60 } }
   ],
   "vars": {
     "MITTENTE": "noreply@nautargo.com",
     "NOME_MITTENTE": "nautargo",
-    "GIURISDIZIONE": "eu"
+    "GIURISDIZIONE": "eu",
+    // master: indirizzi email di chi gestisce la piattaforma, separati da virgola. Vuota: nessuno è master
+    "MASTER": ""
   },
   "observability": { "enabled": true, "logs": { "invocation_logs": false } }
   // Segreto da impostare a mano: BREVO_API_KEY (chiave API di Brevo per l'invio dei codici).
   // Solo in locale, nel file .dev.vars: EMAIL_PROVA=1 (il codice torna nella risposta, l'email non parte)
   // ORIGINI=http://localhost:8123,http://localhost:8124 (origini ammesse oltre a quelle di produzione)
-  // e GIURISDIZIONE=no (il vincolo di giurisdizione non esiste nel simulatore locale).
+  // GIURISDIZIONE=no (il vincolo di giurisdizione non esiste nel simulatore locale)
+  // e MASTER=master@esempio.it (il master di prova: le prove del server coprono sia questo caso sia la variabile vuota).
 }

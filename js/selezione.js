@@ -55,6 +55,8 @@
   };
   let memAppunti = null;
   I.leggiAppunti = () => { try { const s = localStorage.getItem('iris:appunti'); if (s) return JSON.parse(s); } catch (e) { /* */ } return memAppunti; };
+  /* all'uscita gli appunti copiati non restano sul dispositivo: portano con sé tutto il testo degli oggetti */
+  I.svuotaAppunti = () => { memAppunti = null; try { localStorage.removeItem('iris:appunti'); } catch (e) { /* */ } };
   I.scriviAppunti = (c, docId) => {
     const a = { v: 1, id: U.uid(), da: docId, oggetti: c.oggetti, connettori: c.connettori }; memAppunti = a;
     try { localStorage.setItem('iris:appunti', JSON.stringify(a)); } catch (e) { UI.toast('Appunti troppo grandi: si possono incollare solo in questa scheda'); }
@@ -82,13 +84,14 @@
   };
 
   /* ---- tastiera: un solo gestore (piano 130-132) ---- */
+  /* il terzo campo dice a chi serve la riga: "ed" a chi modifica, "legge" a chi non modifica ma può copiare (il Lettore); senza, a tutti */
   I.SCORCIATOIE = [
-    ['V / H', 'Strumento Seleziona / Mano'], ['N, T, S, L, P, E, F', 'Post-it, testo, forma (ultima usata), linee, penna, gomma, cornice (attorno alla selezione, se ci sono più oggetti)'],
-    ['Ctrl+Z / Ctrl+Maiusc+Z o Ctrl+Y', 'Annulla / ripeti'], ['Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D', 'Copia, taglia, incolla, duplica'], ['Ctrl+A', 'Seleziona tutto'],
-    ['Canc o Backspace', 'Elimina (non gli oggetti bloccati)'], ['Esc', 'Deseleziona, chiude il gruppo aperto, torna a Seleziona'], ['Frecce / Maiusc+frecce', 'Sposta di 1 px / 10 px'],
-    ['Invio o F2', 'Modifica il testo'], ['Tab, mentre scrivi in un post-it', 'Post-it successivo'], ['Ctrl+Invio', 'Fine della scrittura'],
-    ['Ctrl+G / Ctrl+Maiusc+G', 'Raggruppa / separa'], ['Ctrl+Maiusc+L', 'Blocca o sblocca'], ['PagSu / PagGiù', 'Primo piano / sfondo'],
-    ['Maiusc+1 / Maiusc+2', 'Adatta allo schermo / zoom sulla selezione'], ['Ctrl++ / Ctrl+- / Ctrl+0', 'Zoom avanti / indietro / 100%'], ['Spazio premuto + trascina', 'Sposta la vista'], ['Ctrl+F', 'Cerca nella lavagna'], ['?', 'Questa finestra']
+    ['V / H', 'Strumento Seleziona / Mano', 'ed'], ['N, T, S, L, P, E, F', 'Post-it, testo, forma (ultima usata), linee, penna, gomma, cornice (attorno alla selezione, se ci sono più oggetti)', 'ed'],
+    ['Ctrl+Z / Ctrl+Maiusc+Z o Ctrl+Y', 'Annulla / ripeti', 'ed'], ['Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D', 'Copia, taglia, incolla, duplica', 'ed'], ['Ctrl+C', 'Copia', 'legge'], ['Ctrl+A', 'Seleziona tutto'],
+    ['Canc o Backspace', 'Elimina (non gli oggetti bloccati)', 'ed'], ['Esc', 'Deseleziona, chiude il gruppo aperto, torna a Seleziona', 'ed'], ['Esc', 'Deseleziona', 'sola'], ['Frecce / Maiusc+frecce', 'Sposta di 1 px / 10 px', 'ed'],
+    ['Invio o F2', 'Modifica il testo', 'ed'], ['Tab, mentre scrivi in un post-it', 'Post-it successivo', 'ed'], ['Ctrl+Invio', 'Fine della scrittura', 'ed'],
+    ['Ctrl+G / Ctrl+Maiusc+G', 'Raggruppa / separa', 'ed'], ['Ctrl+Maiusc+L', 'Blocca o sblocca', 'ed'], ['PagSu / PagGiù', 'Primo piano / sfondo', 'ed'],
+    ['Maiusc+1 / Maiusc+2', 'Adatta allo schermo / zoom sulla selezione'], ['Ctrl++ / Ctrl+- / Ctrl+0', 'Zoom avanti / indietro / 100%'], ['Spazio premuto + trascina', 'Sposta la vista', 'ed'], ['Trascina', 'Sposta la vista', 'sola'], ['Ctrl+F', 'Cerca nella lavagna'], ['?', 'Questa finestra']
   ];
   I.fuocoInCampo = () => { const a = document.activeElement || {}; return /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || '') || a.isContentEditable; };
   I.tastiera = (api) => (e) => {
@@ -122,9 +125,10 @@
   I.ancoraTemp = (x, y) => { const a = document.createElement('div'); a.style.cssText = 'position:fixed;width:1px;height:1px;left:' + x + 'px;top:' + y + 'px'; document.body.appendChild(a); setTimeout(() => a.remove(), 50); return a; };
   I.vociMenu = (api, sulOggetto) => {
     if (!sulOggetto) return [api.haAppunti() && api.ed ? { testo: 'Incolla', ico: 'copy', fai: api.incolla } : null, { testo: 'Seleziona tutto', ico: 'check', fai: api.selezionaTutto }, { testo: 'Adatta allo schermo', ico: 'fit', fai: () => api.adatta(false) }].filter(Boolean);
-    const v = [{ testo: 'Copia', ico: 'copy', fai: api.copia }];
+    /* chi legge con un link non copia (vale come esportare) e non commenta: gli resta "Seleziona simili" */
+    const v = api.puoCopiare ? [{ testo: 'Copia', ico: 'copy', fai: api.copia }] : [];
     const simili = { testo: 'Seleziona simili', ico: 'check', fai: api.simili };
-    if (!api.ed) return v.concat([simili, { testo: 'Commenta', ico: 'chat', fai: api.commenta }]);
+    if (!api.ed) return v.concat([simili], api.puoCommentare ? [{ testo: 'Commenta', ico: 'chat', fai: api.commenta }] : []);
     v.push({ testo: 'Taglia', ico: 'trash', fai: api.taglia }, { testo: 'Incolla', ico: 'copy', fai: api.incolla, disab: !api.haAppunti() }, { testo: 'Duplica', ico: 'copy', fai: api.duplica }, '-', simili,
       api.inGruppo() ? { testo: 'Separa', ico: 'ungroup', fai: api.separa } : { testo: 'Raggruppa', ico: 'group', fai: api.raggruppa, disab: api.nSel() < 2 },
       { testo: api.tuttiBloccati() ? 'Sblocca' : 'Blocca', ico: api.tuttiBloccati() ? 'unlock' : 'lock', fai: api.bloccaSblocca },
