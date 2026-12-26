@@ -7,6 +7,7 @@ Lavagna collaborativa di nautargo, PWA statica pubblicata con GitHub Pages su `i
 - `server/`: server comune di iris e zeno su Cloudflare (accesso con password o con codice via email, documenti, ruoli, inviti, lettura con il link, tempo reale); vedi `server/README.md`.
 - `versione.js`: l'unico punto in cui si scrivono nome, versione e `build`. `sw.js`: elenco dei file tenuti per l'uso senza rete, informativa compresa.
 - `privacy.html`: informativa sulla privacy, uguale nelle due app.
+- Sicurezza della pagina: `index.html` e `privacy.html` dichiarano la regola di sicurezza dei contenuti in un `meta`. Il divieto di mostrare l'app nella cornice di un altro sito (`frame-ancestors`) vale solo come intestazione del server, e GitHub Pages non permette di aggiungerne: per questo `nucleo/avvio.js` controlla `window.top` e dentro una cornice l'app non parte. `connect-src` ammette anche il server locale sulla porta 8787: serve allo sviluppo in locale e alle prove, che usano la pagina così com'è.
 
 ## Novità della 0.7
 
