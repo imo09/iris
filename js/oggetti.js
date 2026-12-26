@@ -43,7 +43,7 @@
     const t = d.tipo, grass = d.grassetto != null ? d.grassetto : t === 'testo', al = d.allinea || (t === 'forma' || t === 'scala' ? 'centro' : 'sinistra');
     const s = { fontWeight: grass ? 700 : (t === 'forma' ? 500 : 400), textAlign: { sinistra: 'left', centro: 'center', destra: 'right' }[al] };
     if (typeof d.dim === 'number') s.fontSize = d.dim + 'px'; else if (t === 'forma') s.fontSize = '14px'; else if (t === 'testo') s.fontSize = '20px';
-    if (d.coloreTesto) s.color = d.coloreTesto;
+    if (d.coloreTesto) s.color = t === 'forma' && d.colore !== 'trasparente' ? d.coloreTesto : I.vivo(d.coloreTesto); /* sul riempimento chiaro di una forma il colore resta com'è */
     return s;
   };
   I.linkIn = (testo) => { const m = /\bhttps?:\/\/[^\s<>"']+/i.exec(testo || ''); return m ? m[0].replace(/[.,;:!?)]+$/, '') : null; };
@@ -79,7 +79,7 @@
     let vt = (v.voti[id] || []); if (v.anonima && v.voto) vt = vt.filter((u) => u === c.io);
     const mio = vt.includes(c.io), nv = vt.length;
     if (!n && !nv) return null;
-    return html`<div className="segni">${nv ? html`<span className=${'voti' + (mio ? ' mio' : '')} title=${nv + (nv === 1 ? ' voto' : ' voti')}>${Array.from({ length: Math.min(nv, 6) }).map((_, i) => html`<i key=${i} />`)}${nv > 6 ? html`<b>+${nv - 6}</b>` : null}</span>` : null}${n ? html`<span className="ncom" title="Commenti da risolvere" onClick=${(e) => { e.stopPropagation(); c.apriCommenti(id); }}><${Ico} n="chat" />${n}</span>` : null}</div>`;
+    return html`<div className="segni">${nv ? html`<span className=${'voti' + (mio ? ' mio' : '')} title=${nv + (nv === 1 ? ' voto' : ' voti')}>${Array.from({ length: Math.min(nv, 6) }).map((_, i) => html`<i key=${i} />`)}${nv > 6 ? html`<b>+${nv - 6}</b>` : null}</span>` : null}${n ? html`<span className="ncom" title="Commenti da risolvere" onClick=${(e) => { if (e.currentTarget.getBoundingClientRect().height < 10) return; e.stopPropagation(); c.apriCommenti(id); }}><${Ico} n="chat" />${n}</span>` : null}</div>`;
   }
   function Lucchetto({ id, data, selected }) {
     const c = useContext(I.Ctx); if (!data.bloccato) return null;
@@ -93,13 +93,13 @@
   const dim = (p) => [p.width || p.data.w, p.height || p.data.h];
 
   /* ---------- tipi ---------- */
-  const PostIt = memo((p) => { const [w, h] = dim(p), c = useContext(I.Ctx), v = useContext(I.CtxVivo), d = p.data, aut = v.mostraAutori && d.autore ? html`<small className="autore">${N.Shell.nome(d.autore).split(' ')[0]}</small>` : null;
+  const PostIt = memo((p) => { const [w, h] = dim(p), c = useContext(I.Ctx), v = useContext(I.CtxVivo), d = p.data, aut = v.mostraAutori && d.autore ? html`<small className="autore">${String(N.Shell.nome(d.autore) || '').split(' ')[0]}</small>` : null;
     return html`<${Guscio} ...${p} classe=${'postit' + (v.voto ? ' votabile' : '')} stile=${{ background: d.colore }} min=${[90, 70]}><${TestoMod} id=${p.id} data=${d} w=${w} h=${h} segnaposto="Doppio clic per scrivere" />${aut}<//>`; });
   const Testo = memo((p) => { const [w, h] = dim(p); return html`<${Guscio} ...${p} classe="testo" min=${[60, 30]}><${TestoMod} id=${p.id} data=${p.data} w=${w} h=${h} segnaposto="Testo" /><//>`; });
   const Forma = memo((p) => {
     const [w, h] = dim(p), d = p.data, f = d.forma || 'rett', bs = d.bordoSpessore != null ? d.bordoSpessore : 1.5, bc = d.bordoColore || '#7D8C95';
     return html`<${Guscio} ...${p} classe=${'forma f-' + f} min=${[60, 40]} stile=${d.colore === 'trasparente' && !d.coloreTesto ? { color: 'var(--fg)' } : undefined}>
-      <svg className="fsvg" viewBox=${'0 0 ' + w + ' ' + h} width=${w} height=${h}><path d=${I.tracciatoForma(f, w, h)} fill=${d.colore === 'trasparente' ? 'none' : (d.colore || '#fff')} stroke=${bs ? bc : 'none'} strokeWidth=${bs} strokeDasharray=${dashDi(d.bordoStile, bs)} strokeLinecap=${d.bordoStile === 'puntinata' ? 'round' : 'butt'} strokeLinejoin="round" /></svg>
+      <svg className="fsvg" viewBox=${'0 0 ' + w + ' ' + h} width=${w} height=${h}><path d=${I.tracciatoForma(f, w, h)} fill=${d.colore === 'trasparente' ? 'none' : (d.colore || '#fff')} style=${{ stroke: bs ? I.vivo(bc) : 'none' }} strokeWidth=${bs} strokeDasharray=${dashDi(d.bordoStile, bs)} strokeLinecap=${d.bordoStile === 'puntinata' ? 'round' : 'butt'} strokeLinejoin="round" /></svg>
       <${TestoMod} id=${p.id} data=${d} w=${w} h=${h} classe="centro" /><//>`;
   });
   const Immagine = memo((p) => { const u = I.useFile(p.data.file); return html`<${Guscio} ...${p} classe="immagine" min=${[40, 40]}>${u ? html`<img src=${u} alt="" draggable=${false} />` : html`<div className="caric">Immagine non disponibile</div>`}<//>`; });
@@ -114,8 +114,8 @@
   const dominio = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
   I.dominio = dominio;
   const Link = memo((p) => { const [w, h] = dim(p), d = p.data;
-    return html`<${Guscio} ...${p} classe="linkogg" min=${[200, 60]}><div className="lk-in"><span className="lk-ico"><${Ico} n="link" /></span><span className="lk-tx"><${TestoMod} id=${p.id} data=${d} campo="titolo" w=${w} h=${h} classe="lk-t" stile=${{ fontWeight: 600, fontSize: '14px', textAlign: 'left' }} /><small className="muted">${dominio(d.url)}</small></span><button className="btn sm nodrag" title="Apri il link" onClick=${(e) => { e.stopPropagation(); window.open(d.url, '_blank', 'noopener,noreferrer'); }}>Apri</button></div><//>`; });
-  const Disegno = memo((p) => { const d = p.data; return html`<${Guscio} ...${p} classe="disegno" min=${[20, 20]} senzaSegni=${true}><svg viewBox=${'0 0 ' + d.w0 + ' ' + d.h0} preserveAspectRatio="none" width="100%" height="100%" style=${{ overflow: 'visible' }}><path className="trat" d=${I.lisciaTratto(d.punti)} fill="none" stroke=${d.colore} strokeWidth=${d.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${d.opacita} /><path className="presa" d=${I.lisciaTratto(d.punti)} fill="none" stroke="transparent" strokeWidth=${Math.max(14, d.spessore + 8)} /></svg><//>`; });
+    return html`<${Guscio} ...${p} classe="linkogg" min=${[200, 60]}><div className="lk-in"><span className="lk-ico"><${Ico} n="link" /></span><span className="lk-tx"><${TestoMod} id=${p.id} data=${d} campo="titolo" w=${w} h=${h} classe="lk-t" stile=${{ fontWeight: 600, fontSize: '14px', textAlign: 'left' }} /><small className="muted">${dominio(d.url)}</small></span><button className="btn sm nodrag" title=${d.url ? 'Apri il link' : 'Indirizzo non valido'} disabled=${!d.url} onClick=${(e) => { e.stopPropagation(); const u = I.urlSicuro(d.url); if (u) window.open(u, '_blank', 'noopener,noreferrer'); }}>Apri</button></div><//>`; });
+  const Disegno = memo((p) => { const d = p.data; return html`<${Guscio} ...${p} classe="disegno" min=${[20, 20]} senzaSegni=${true}><svg viewBox=${'0 0 ' + d.w0 + ' ' + d.h0} preserveAspectRatio="none" width="100%" height="100%" style=${{ overflow: 'visible' }}><path className="trat" d=${I.lisciaTratto(d.punti)} fill="none" style=${{ stroke: I.vivo(d.colore) }} strokeWidth=${d.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${d.opacita} /><path className="presa" d=${I.lisciaTratto(d.punti)} fill="none" stroke="transparent" strokeWidth=${Math.max(14, d.spessore + 8)} /></svg><//>`; });
   const Emoji = memo((p) => { const [w, h] = dim(p); return html`<${Guscio} ...${p} classe="emoji" min=${[24, 24]} aspetto=${true}><div className="em" style=${{ fontSize: Math.min(w, h) * 0.8 + 'px' }}>${p.data.emoji}</div><//>`; });
   const Ancora = memo((p) => html`<div className=${'anc-box' + (p.data.bloccato ? ' bloccato' : '')}><${Maniglie} /><div className="anc" /></div>`);
 

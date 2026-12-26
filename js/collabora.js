@@ -9,13 +9,31 @@
   /* collaboratori simulati (solo prova): stati finti uniti solo localmente, caricati da js/simula.js */
   I.simulati = { lista: [], asc: new Set(), imposta(l) { I.simulati.lista = l; I.simulati.asc.forEach((f) => f()); }, ascolta(f) { I.simulati.asc.add(f); return () => I.simulati.asc.delete(f); } };
 
+  /* ---- presenza difensiva: lo stato lo scrive ogni client, quindi quello degli altri si legge con sospetto. Tipi attesi, numeri finiti,
+     testi accorciati, colori validi; ciò che non torna si scarta, e uno stato senza utente non esiste. Così un client difettoso
+     (o malevolo) non fa cadere la lavagna degli altri. */
+  I.REAZIONI = ['👍', '❤️', '😂', '🎉', '👏', '🤔'];
+  const LIM = 1e7, num = (v) => typeof v === 'number' && isFinite(v) && Math.abs(v) <= LIM, txt = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const rett = (r) => (r && typeof r === 'object' && num(r.x) && num(r.y) && num(r.w) && num(r.h) && r.w > 0 && r.h > 0 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null);
+  I.statoValido = (s) => {
+    if (!s || typeof s !== 'object' || !s.utente || typeof s.utente !== 'object') return null;
+    const nome = txt(s.utente.nome, 40).replace(/\s+/g, ' ').trim(), o = { utente: { id: txt(s.utente.id, 100), nome: nome || 'Ospite', colore: I.colore(s.utente.colore, '#7D8C95') } };
+    const c = s.cursore, v = rett(s.vista), sel = s.selezione, r = s.reazione, q = s.richiamo;
+    if (c && typeof c === 'object' && num(c.x) && num(c.y)) o.cursore = { x: c.x, y: c.y };
+    if (v) o.vista = v;
+    if (sel && typeof sel === 'object') { if (Array.isArray(sel.ids)) o.selezione = { ids: sel.ids.filter((i) => typeof i === 'string').slice(0, 12) }; else if (rett(sel)) o.selezione = Object.assign(rett(sel), { n: num(sel.n) ? Math.round(sel.n) : 0 }); }
+    if (r && typeof r === 'object' && typeof r.id === 'string' && I.REAZIONI.indexOf(r.e) >= 0 && num(r.x) && num(r.y)) o.reazione = { id: r.id.slice(0, 100), e: r.e, x: r.x, y: r.y };
+    if (q && typeof q === 'object' && typeof q.id === 'string') o.richiamo = { id: q.id.slice(0, 100) };
+    if (s.presenta && typeof s.presenta === 'object') o.presenta = { cornice: txt(s.presenta.cornice, 200) };
+    return o;
+  };
   /* stati dell'awareness, con un solo ridisegno per fotogramma */
   I.useStati = function useStati(awareness, conMio) {
     const [st, setSt] = useState([]);
     useEffect(() => {
-      let att = 0;
-      const leggi = () => { att = 0; const out = []; awareness.getStates().forEach((s, k) => { if (s && s.utente) out.push({ k, s, io: k === awareness.clientID }); }); I.simulati.lista.forEach((x) => out.push(x)); setSt(out); };
-      const f = (ch) => { if (!conMio && ch && !ch.added.length && !ch.removed.length && ch.updated.every((x) => x === awareness.clientID)) return; if (!att) att = requestAnimationFrame(leggi); };
+      let att = 0, hoMio = false; /* finché il proprio stato non è in elenco, anche un cambio solo proprio va letto: così il proprio avatar c'è anche da soli */
+      const leggi = () => { att = 0; const out = []; awareness.getStates().forEach((g, k) => { const s = I.statoValido(g); if (s) out.push({ k, s, io: k === awareness.clientID }); }); I.simulati.lista.forEach((x) => out.push(x)); hoMio = out.some((x) => x.io); setSt(out); };
+      const f = (ch) => { if (!conMio && hoMio && ch && !ch.added.length && !ch.removed.length && ch.updated.every((x) => x === awareness.clientID)) return; if (!att) att = requestAnimationFrame(leggi); };
       awareness.on('change', f); const u = I.simulati.ascolta(f); leggi();
       return () => { awareness.off('change', f); u(); cancelAnimationFrame(att); };
     }, [awareness]);
@@ -23,14 +41,14 @@
   };
   const nomeSt = (x) => x.s.utente.nome + (x.sim ? ' (simulato)' : '');
   I.ora = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
-  I.useOra = function useOra(attivo, ms) { const [o, setO] = useState(Date.now()); useEffect(() => { if (!attivo) return; setO(Date.now()); const t = setInterval(() => setO(Date.now()), ms || 250); return () => clearInterval(t); }, [attivo]); return o; };
+  I.useOra = function useOra(attivo, ms) { const [o, setO] = useState(I.adesso()); useEffect(() => { if (!attivo) return; setO(I.adesso()); const t = setInterval(() => setO(I.adesso()), ms || 250); return () => clearInterval(t); }, [attivo]); return o; };
 
   /* ---- strato in coordinate schermo: non si ingrandisce con lo zoom e non finisce nell'export ---- */
   I.Strato = function Strato({ awareness, M, mostra, contorni, muove, guide }) {
     const stati = I.useStati(awareness, true), vp = XY.useViewport(), [, forza] = useState(0), ultimo = useRef({}), [reaz, setReaz] = useState([]), visti = useRef(null), ora = I.useOra(mostra && stati.some((x) => !x.io && x.s.cursore), 2000);
     useEffect(() => { let att = 0; const f = () => { if (!att) att = requestAnimationFrame(() => { att = 0; forza((n) => n + 1); }); }; const u = M.oggetti.ascolta(f); return () => { u(); cancelAnimationFrame(att); }; }, [M]);
     useEffect(() => {
-      const t = Date.now(), nuove = [];
+      const t = I.adesso(), nuove = [];
       stati.forEach((x) => { const c = x.s.cursore, u = ultimo.current[x.k]; if (c && (!u || u.x !== c.x || u.y !== c.y)) ultimo.current[x.k] = { x: c.x, y: c.y, t }; });
       if (visti.current === null) { visti.current = new Set(stati.map((x) => x.s.reazione && x.s.reazione.id).filter(Boolean)); return; }
       stati.forEach((x) => { const r = x.s.reazione; if (r && !visti.current.has(r.id)) { visti.current.add(r.id); nuove.push(Object.assign({}, r, { nome: x.s.utente.nome })); } });
@@ -82,7 +100,7 @@
 
   /* ---- reazioni (piano 223) ---- */
   I.MenuReazioni = function MenuReazioni({ reagisci }) {
-    return html`<${I.Tendina} titolo="Reazioni" icona="smile" classe="tend-az"><div className="reaz-menu">${['👍', '❤️', '😂', '🎉', '👏', '🤔'].map((e) => html`<button key=${e} className="bo" onClick=${() => reagisci(e)} aria-label=${'Reazione ' + e}>${e}</button>`)}</div><//>`;
+    return html`<${I.Tendina} titolo="Reazioni" icona="smile" classe="tend-az"><div className="reaz-menu">${I.REAZIONI.map((e) => html`<button key=${e} className="bo" onClick=${() => reagisci(e)} aria-label=${'Reazione ' + e}>${e}</button>`)}</div><//>`;
   };
 
   /* ---- votazione condivisa (piano 215-222) ---- */

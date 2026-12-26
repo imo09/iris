@@ -1362,6 +1362,8 @@ const URL = process.env.IRIS_URL || 'http://localhost:8123/';
 
 ## Appendice 6 - Note per la fase 2 (Supabase)
 
+Nota: la fase 2 è stata poi realizzata su Cloudflare al posto di Supabase (vedi `server/README.md` e il documento di handoff); i punti qui sotto restano come traccia delle scelte iniziali.
+
 397. **Accesso**: `inviaCodice` -> `supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } })`; `verificaCodice` -> `supabase.auth.verifyOtp({ email, token, type: 'email' })`; `verificaLink` -> `supabase.auth.verifyOtp({ token_hash, type: 'email' })`. Con le rotte a `#` il link usa il token nel percorso (`#/accesso/<token_hash>`), non il frammento con i token che Supabase usa nel flusso implicito. Da verificare sulla documentazione al momento dell'implementazione.
 398. **Tempo reale**: awareness (cursori, viste, selezioni, richiami, reazioni) su un canale Realtime per lavagna; documento Yjs con il provider scelto in fase 2; mappa `sessione` dentro il documento Yjs.
 399. **Timer**: tra dispositivi diversi gli orologi possono differire; in fase 2 calcola `fine` con l'ora del server (o salva `durata` e istante di avvio del server).

@@ -1,4 +1,4 @@
-/* iris - esportazione: PNG, PDF (anche multipagina), CSV dei post-it, lavagna in un file (piano 279-281) */
+/* iris - esportazione: PNG, PDF (anche multipagina), CSV dei post-it, riepilogo in testo, lavagna in un file (piano 279-281) */
 (function (N) {
   'use strict';
   const I = N.I, L = window.IrisLib, XY = L.XY, U = N.U, UI = N.UI;
@@ -20,6 +20,16 @@
     const s = parti.join(''), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255;
     return new Blob([u], { type: 'application/pdf' });
   };
+  /* consegna di un file (S54): sui dispositivi a tocco la condivisione di sistema, altrove lo scaricamento; se la condivisione
+     non è disponibile o non parte, si scarica. Restituisce 'condiviso', 'annullato' o 'scaricato' */
+  I.consegna = async (contenuto, nome, tipo) => {
+    const blob = contenuto instanceof Blob ? contenuto : new Blob([contenuto], { type: tipo || 'application/octet-stream' });
+    if (I.tocco() && navigator.share && navigator.canShare && typeof File !== 'undefined') {
+      try { const f = new File([blob], nome, { type: blob.type }); if (navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: nome }); return 'condiviso'; } }
+      catch (e) { if (e && e.name === 'AbortError') return 'annullato'; }
+    }
+    U.scarica(blob, nome, tipo); return 'scaricato';
+  };
   const nomeFile = (info, extra) => (info.titolo || 'lavagna').replace(/[^\w\- àèéìòù]+/gi, '').trim() + (extra ? ' - ' + extra : '');
   const filtro = (n) => !(n.classList && (n.classList.contains('cursore') || n.classList.contains('react-flow__resize-control') || n.classList.contains('strato')));
   /* disegna una zona (riquadro in coordinate lavagna) e restituisce l'immagine */
@@ -35,37 +45,55 @@
   I.esporta = async (o) => {
     const { M, wrap, info } = o; const tutti = M.oggetti.tutti().filter((x) => x.tipo !== 'ancora' || true);
     if (!tutti.length) return UI.toast('La lavagna è vuota');
-    wrap.classList.add('esporta');
+    wrap.classList.add('esporta'); let esito = '';
     try {
       const jpeg = o.formato === 'pdf';
       if (o.ambito === 'cornici') {
         const pagine = []; for (const f of o.cornici) { const ids = [f.id].concat(M.oggetti.tutti().filter((x) => x.id !== f.id && I.dentro(f, x)).map((x) => x.id)); const r = await disegna(wrap, riquadroDi(M, ids), true); const img = new Image(); await new Promise((ok) => { img.onload = ok; img.src = r.dataUrl; }); pagine.push({ dataUrl: r.dataUrl, wPx: img.naturalWidth, hPx: img.naturalHeight, wPt: Math.round(r.w * 0.75), hPt: Math.round(r.h * 0.75) }); }
-        U.scarica(I.pdfDaPagine(pagine), nomeFile(info, 'cornici') + '.pdf');
+        esito = await I.consegna(I.pdfDaPagine(pagine), nomeFile(info, 'cornici') + '.pdf');
       } else {
         const ids = o.ambito === 'cornice' ? [o.cornice.id].concat(M.oggetti.tutti().filter((x) => x.id !== o.cornice.id && I.dentro(o.cornice, x)).map((x) => x.id)) : o.ambito === 'selezione' ? o.ids : tutti.map((x) => x.id);
         const r = await disegna(wrap, riquadroDi(M, ids), jpeg), nome = nomeFile(info, o.ambito === 'cornice' ? (o.cornice.testo || 'cornice') : o.ambito === 'selezione' ? 'selezione' : '');
-        if (!jpeg) U.scarica(await (await fetch(r.dataUrl)).blob(), nome + '.png');
-        else { const img = new Image(); await new Promise((ok) => { img.onload = ok; img.src = r.dataUrl; }); U.scarica(I.pdfDaPagine([{ dataUrl: r.dataUrl, wPx: img.naturalWidth, hPx: img.naturalHeight, wPt: Math.round(r.w * 0.75), hPt: Math.round(r.h * 0.75) }]), nome + '.pdf'); }
+        if (!jpeg) esito = await I.consegna(await (await fetch(r.dataUrl)).blob(), nome + '.png');
+        else { const img = new Image(); await new Promise((ok) => { img.onload = ok; img.src = r.dataUrl; }); esito = await I.consegna(I.pdfDaPagine([{ dataUrl: r.dataUrl, wPx: img.naturalWidth, hPx: img.naturalHeight, wPt: Math.round(r.w * 0.75), hPt: Math.round(r.h * 0.75) }]), nome + '.pdf'); }
       }
-      UI.toast('Esportazione pronta');
+      if (esito === 'scaricato') UI.toast('Esportazione pronta');
     } catch (e) { UI.errore(e); } finally { wrap.classList.remove('esporta'); }
   };
-  /* post-it in CSV: cornice, testo, colore, voti, autore (piano J7) */
-  I.esportaCsv = (M, voti, info) => {
+  /* post-it raggruppati per cornice, nell'ordine del pannello Cornici e poi quelli fuori: serve al CSV e al riepilogo */
+  I.postitPerCornice = (M) => {
     const cornici = I.ordineCornici(M), post = M.oggetti.tutti().filter((o) => o.tipo === 'postit');
-    const nomeColore = (c) => (Object.keys(I.COLORI).find((k) => I.COLORI[k].toLowerCase() === String(c).toLowerCase()) || c);
-    const dentroDi = (o) => cornici.slice().reverse().find((f) => I.dentro(f, o));
-    const riga = (o) => { const f = dentroDi(o); return [f ? f.testo || '' : '', o.testo || '', nomeColore(o.colore), (voti[o.id] || []).length, o.autore ? N.Shell.nome(o.autore) : '']; };
-    const ordine = (a, b) => a.y - b.y || a.x - b.x, righe = [['Cornice', 'Testo', 'Colore', 'Voti', 'Autore']];
-    cornici.forEach((f) => post.filter((o) => dentroDi(o) === f).sort(ordine).forEach((o) => righe.push(riga(o))));
-    post.filter((o) => !dentroDi(o)).sort(ordine).forEach((o) => righe.push(riga(o)));
+    const dentroDi = (o) => cornici.slice().reverse().find((f) => I.dentro(f, o)), ordine = (a, b) => a.y - b.y || a.x - b.x;
+    return cornici.map((f) => ({ cornice: f, postit: post.filter((o) => dentroDi(o) === f).sort(ordine) })).concat([{ cornice: null, postit: post.filter((o) => !dentroDi(o)).sort(ordine) }]).filter((g) => g.postit.length);
+  };
+  /* post-it in CSV: cornice, testo, colore, voti, autore (piano J7) */
+  I.esportaCsv = async (M, voti, info) => {
+    const nomeColore = (c) => (Object.keys(I.COLORI).find((k) => I.COLORI[k].toLowerCase() === String(c).toLowerCase()) || c), righe = [['Cornice', 'Testo', 'Colore', 'Voti', 'Autore']];
+    I.postitPerCornice(M).forEach((g) => g.postit.forEach((o) => righe.push([g.cornice ? g.cornice.testo || '' : '', o.testo || '', nomeColore(o.colore), (voti[o.id] || []).length, o.autore ? N.Shell.nome(o.autore) : ''])));
     if (righe.length === 1) return UI.toast('Non ci sono post-it da esportare');
-    U.scarica(U.csvScrivi(righe), nomeFile(info, 'post-it') + '.csv', 'text/csv;charset=utf-8'); UI.toast((righe.length - 1) + ' post-it esportati');
+    if (await I.consegna(U.csvScrivi(righe), nomeFile(info, 'post-it') + '.csv', 'text/csv;charset=utf-8') === 'scaricato') UI.toast((righe.length - 1) + ' post-it esportati');
+  };
+  /* riepilogo in testo: i post-it cornice per cornice, i più votati per primi; pronto da incollare in un'email o in un verbale */
+  I.riepilogo = (M, voti, info) => {
+    const nv = (o) => (voti[o.id] || []).length, gruppi = I.postitPerCornice(M).map((g) => ({ cornice: g.cornice, postit: g.postit.filter((o) => (o.testo || '').trim()) })).filter((g) => g.postit.length);
+    const n = gruppi.reduce((s, g) => s + g.postit.length, 0), righe = [info.titolo || 'Lavagna', 'Riepilogo del ' + U.dataOra(U.ora()) + ' - ' + n + ' post-it'];
+    gruppi.forEach((g) => {
+      righe.push('', g.cornice ? g.cornice.testo || 'Cornice senza titolo' : gruppi.length > 1 ? 'Fuori dalle cornici' : 'Post-it');
+      g.postit.slice().sort((a, b) => nv(b) - nv(a)).forEach((o) => { const v = nv(o); righe.push('- ' + o.testo.trim().replace(/\s*\n\s*/g, ' / ') + (v ? ' (' + v + (v === 1 ? ' voto)' : ' voti)') : '')); });
+    });
+    return { testo: righe.join('\n'), n };
+  };
+  I.esportaRiepilogo = async (M, voti, info) => {
+    const r = I.riepilogo(M, voti, info); if (!r.n) return UI.toast('Non ci sono post-it con un testo da riepilogare');
+    const scarica = () => U.scarica(r.testo + '\n', nomeFile(info, 'riepilogo') + '.txt', 'text/plain;charset=utf-8');
+    if (I.tocco() && navigator.share) { try { await navigator.share({ title: info.titolo || 'Lavagna', text: r.testo }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(r.testo); UI.toast('Riepilogo di ' + r.n + ' post-it copiato negli appunti', '', { testo: 'Scarica', fai: scarica }); }
+    catch (e) { scarica(); UI.toast('Riepilogo scaricato in un file di testo'); }
   };
   /* la lavagna in un file: un backup con un solo documento, da reimportare con "Ripristina da file" */
   I.esportaFile = async (info, esportaContenuto) => {
     const cont = await esportaContenuto({ id: info.id }), u = N.Shell.utente;
     const dati = { formato: 'nautargo-backup', versione: 1, app: 'iris', data: U.ora(), utente: u.email, documenti: [{ documento: { id: info.id, titolo: info.titolo, creato: info.creato, modificato: info.modificato, ruolo: info.ruolo }, contenuto: cont }] };
-    U.scarica(JSON.stringify(dati, null, 1), nomeFile(info) + '.json', 'application/json'); UI.toast('Lavagna salvata in un file');
+    if (await I.consegna(JSON.stringify(dati, null, 1), nomeFile(info) + '.json', 'application/json') === 'scaricato') UI.toast('Lavagna salvata in un file');
   };
 })(window.N = window.N || {});

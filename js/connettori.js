@@ -55,7 +55,7 @@
       <${I.Tendina} titolo="Tratto: stile e spessore" testo=${miniStile(s.stile)}>
         <p className="tet">Stile</p>${['continua', 'tratteggiata', 'puntinata'].map((t) => voce(s.stile === t, () => imposta({ stile: t }), miniStile(t), { continua: 'Continua', tratteggiata: 'Tratteggiata', puntinata: 'Puntinata' }[t]))}
         <p className="tet">Spessore</p>${[1, 2, 3, 5].map((k) => voce(s.spessore === k, () => imposta({ spessore: k }), miniSpessore(k), k + ' px'))}<//>
-      <${I.Tendina} titolo="Colore della linea" testo=${html`<span className="cs mini-cs" style=${{ background: s.colore }} />`}><div className="colori-griglia">${Object.keys(I.TRATTI).map((k) => I.pastiglia(I.TRATTI[k], s.colore === I.TRATTI[k], () => imposta({ colore: I.TRATTI[k] }), k))}</div><//>
+      <${I.Tendina} titolo="Colore della linea" testo=${html`<span className="cs mini-cs" style=${{ background: I.vivo(s.colore) }} />`}><div className="colori-griglia">${Object.keys(I.TRATTI).map((k) => I.pastiglia(I.TRATTI[k], s.colore === I.TRATTI[k], () => imposta({ colore: I.TRATTI[k] }), k))}</div><//>
       <button className="bo" title="Testo" aria-label="Testo" onClick=${modifica}><${Ico} n="edit" /></button>
       <button className="bo rosso" title="Elimina" aria-label="Elimina" onClick=${() => c.eliminaArco(id)}><${Ico} n="trash" /></button>
     </div>`;
@@ -73,17 +73,17 @@
 
   I.Connettore = function Connettore(p) {
     const c = useContext(I.Ctx), v = useContext(I.CtxVivo), s = I.stileConnettore(p.data);
-    const [path, lx, ly] = I.percorso(s, p), k = s.spessore;
+    const [path, lx, ly] = I.percorso(s, p), k = s.spessore, col = I.vivo(s.colore);
     const mi = 'mk-' + p.id + '-i', mf = 'mk-' + p.id + '-f';
     const [mod, setMod] = useState(false), apri = mod || v.modArco === p.id;
     useEffect(() => { if (v.modArco === p.id) { setMod(true); c.chiudiModArco(); } }, [v.modArco]);
     const anc = c.ed ? c.ancoreDi(p.data) : [];
     return html`<g className=${'conn' + (p.selected ? ' sel' : '')}>
-      <defs><${Marcatore} id=${mi} forma=${s.inizio} colore=${s.colore} spessore=${k} /><${Marcatore} id=${mf} forma=${s.fine} colore=${s.colore} spessore=${k} /></defs>
+      <defs><${Marcatore} id=${mi} forma=${s.inizio} colore=${col} spessore=${k} /><${Marcatore} id=${mf} forma=${s.fine} colore=${col} spessore=${k} /></defs>
       ${p.selected ? html`<path d=${path} className="alone" style=${{ strokeWidth: k + 8 }} />` : null}
       <${BaseEdge} id=${p.id} path=${path} interactionWidth=${18}
         markerStart=${EST[s.inizio] ? 'url(#' + mi + ')' : undefined} markerEnd=${EST[s.fine] ? 'url(#' + mf + ')' : undefined}
-        style=${{ stroke: s.colore, strokeWidth: k, strokeDasharray: I.dashDi(s.stile, k), strokeLinecap: s.stile === 'puntinata' ? 'round' : 'butt', fill: 'none' }} />
+        style=${{ stroke: col, strokeWidth: k, strokeDasharray: I.dashDi(s.stile, k), strokeLinecap: s.stile === 'puntinata' ? 'round' : 'butt', fill: 'none' }} />
       ${anc.length ? html`<path d=${path} className="corpo-lin" fill="none" stroke="transparent" strokeWidth="18" style=${{ pointerEvents: 'stroke', cursor: 'move' }} onPointerDown=${(e) => c.trascinaAncore(anc, e)} />` : null}
       ${s.testo || apri ? html`<${EdgeLabelRenderer}><div className="etich nodrag nopan" style=${{ transform: 'translate(-50%,-50%) translate(' + lx + 'px,' + ly + 'px)' }}
           onDoubleClick=${(e) => { if (c.ed) { e.stopPropagation(); setMod(true); } }}>

@@ -37,13 +37,13 @@
       M.oggetti.mappa.forEach((_, id) => {
         const v = per.get(id);
         if (v && !ids.has(id)) { const s = sel ? sel.has(id) : v.selected; out.push(s === !!v.selected ? v : Object.assign({}, v, { selected: s })); return; }
-        const o = preMisura(M.oggetti.leggi(id)), n = nodo(o, sel ? sel.has(id) : !!(v && v.selected)); out.push(v && v.dragging ? Object.assign(n, { position: v.position, dragging: true }) : n);
+        const o0 = M.oggetti.leggi(id); if (!o0) return; const o = preMisura(o0), n = nodo(o, sel ? sel.has(id) : !!(v && v.selected)); out.push(v && v.dragging ? Object.assign(n, { position: v.position, dragging: true }) : n);
       });
       return out;
     };
     const applicaArchi = (prev, ids) => {
       const per = new Map(prev.map((n) => [n.id, n])), sel = daSelArco.current, out = []; daSelArco.current = null;
-      M.connettori.mappa.forEach((_, id) => { const v = per.get(id); if (v && !ids.has(id) && !sel) { out.push(v); return; } out.push(arco(M.connettori.leggi(id), sel ? sel === id : !!(v && v.selected))); });
+      M.connettori.mappa.forEach((_, id) => { const v = per.get(id); if (v && !ids.has(id) && !sel) { out.push(v); return; } const e = M.connettori.leggi(id); if (e) out.push(arco(e, sel ? sel === id : !!(v && v.selected))); });
       return out;
     };
     const guideRef = useRef(null), altRef = useRef(false), nodiRef = useRef([]), [guide, setGuide] = useState([]);
@@ -77,13 +77,13 @@
     /* ---------- indici di voti e risposte, sessione ---------- */
     useEffect(() => {
       let att = 0;
-      const ricalcola = () => { att = 0; setVoti(M.indiceVoti()); const r = {}; M.risposte.forEach((v, k) => { const i = k.lastIndexOf('|'); (r[k.slice(0, i)] = r[k.slice(0, i)] || {})[k.slice(i + 1)] = v; }); setRisposte(r); };
+      const ricalcola = () => { att = 0; setVoti(M.indiceVoti()); const r = Object.create(null); M.risposte.forEach((v, k) => { const i = k.lastIndexOf('|'); if (i > 0 && !(k.slice(i + 1) in {}) && typeof v === 'number' && v >= 0 && v <= 1) (r[k.slice(0, i)] = r[k.slice(0, i)] || Object.create(null))[k.slice(i + 1)] = v; }); setRisposte(r); };
       const f = () => { if (!att) att = requestAnimationFrame(ricalcola); };
       M.voti.observe(f); M.risposte.observe(f); const u = M.oggetti.ascolta((ids, o) => { if (o !== 'locale') f(); }); ricalcola();
       return () => { M.voti.unobserve(f); M.risposte.unobserve(f); u(); cancelAnimationFrame(att); };
     }, [M]);
     useEffect(() => {
-      const snap = () => { const v = M.sessione.get('voto'), finiti = []; M.sessione.forEach((x, k) => { if (k.indexOf('finito|') === 0 && v && x === v.id) finiti.push(k.slice(7)); }); setSess({ timer: M.sessione.get('timer') || null, voto: v || null, risultati: M.sessione.get('votoRisultati') || null, finiti }); };
+      const snap = () => { const s = I.sessioneValida(M.sessione), v = s.voto, finiti = []; M.sessione.forEach((x, k) => { if (k.indexOf('finito|') === 0 && v && x === v.id) finiti.push(k.slice(7, 107)); }); setSess({ timer: s.timer, voto: v, risultati: s.risultati, finiti }); };
       M.sessione.observe(snap); snap(); return () => M.sessione.unobserve(snap);
     }, [M]);
     const statoVoto = useRef(null);
@@ -99,16 +99,17 @@
 
     /* ---------- segui, porta tutti qui, presentazione ---------- */
     const ultimaVistaSeguita = useRef(null), richiamiVisti = useRef(null);
-    const vaiAlla = (v) => { const r = wrap.current.getBoundingClientRect(), zoom = Math.max(0.1, Math.min(3, Math.min(r.width / v.w, r.height / v.h))); rf.setCenter(v.x + v.w / 2, v.y + v.h / 2, { zoom, duration: 180 }); };
+    const vaiAlla = (v) => { const r = wrap.current.getBoundingClientRect(), zoom = Math.max(0.1, Math.min(3, Math.min(r.width / v.w, r.height / v.h))); rf.setCenter(v.x + v.w / 2, v.y + v.h / 2, { zoom, duration: I.dur(180) }); };
     const fermaSegui = () => { if (seguito) { setSeguito(null); ultimaVistaSeguita.current = null; } };
     useEffect(() => {
       const f = () => {
-        if (richiamiVisti.current === null) { richiamiVisti.current = new Set(); awareness.getStates().forEach((s) => { if (s && s.richiamo) richiamiVisti.current.add(s.richiamo.id); }); }
-        awareness.getStates().forEach((s, k) => {
-          if (k === awareness.clientID || !s || !s.richiamo || richiamiVisti.current.has(s.richiamo.id)) return;
+        const stati = new Map(); awareness.getStates().forEach((g, k) => { const s = I.statoValido(g); if (s) stati.set(k, s); }); /* presenza difensiva: vedi js/collabora.js */
+        if (richiamiVisti.current === null) { richiamiVisti.current = new Set(); stati.forEach((s) => { if (s.richiamo) richiamiVisti.current.add(s.richiamo.id); }); }
+        stati.forEach((s, k) => {
+          if (k === awareness.clientID || !s.richiamo || richiamiVisti.current.has(s.richiamo.id)) return;
           richiamiVisti.current.add(s.richiamo.id); ultimaVistaSeguita.current = null; setSeguito({ k, nome: s.utente.nome, colore: s.utente.colore, motivo: 'richiamo' }); UI.toast(s.utente.nome + ' ti ha portato nella sua vista');
         });
-        if (seguito) { const s = awareness.getStates().get(seguito.k); if (!s) return setSeguito(null); if (seguito.motivo === 'richiamo' && !s.richiamo) return setSeguito(null); const v = s.vista, u = ultimaVistaSeguita.current; if (v && !(u && Math.abs(u.x - v.x) < 2 && Math.abs(u.y - v.y) < 2 && Math.abs(u.w - v.w) < 2 && Math.abs(u.h - v.h) < 2)) { ultimaVistaSeguita.current = v; vaiAlla(v); } }
+        if (seguito) { const s = stati.get(seguito.k); if (!s) return setSeguito(null); if (seguito.motivo === 'richiamo' && !s.richiamo) return setSeguito(null); const v = s.vista, u = ultimaVistaSeguita.current; if (v && !(u && Math.abs(u.x - v.x) < 2 && Math.abs(u.y - v.y) < 2 && Math.abs(u.w - v.w) < 2 && Math.abs(u.h - v.h) < 2)) { ultimaVistaSeguita.current = v; vaiAlla(v); } }
       };
       awareness.on('change', f); f(); return () => awareness.off('change', f);
     }, [seguito, awareness]);
@@ -116,12 +117,12 @@
     const portaTutti = () => { awareness.setLocalStateField('richiamo', { id: U.uid(), vista: vistaAttuale() }); UI.toast('Gli altri ora seguono la tua vista'); };
     const lista = useMemo(() => I.ordineCornici(M), [nodi]);
     useEffect(() => { setCornici(lista); }, [lista]);
-    const inquadra = (ids, opz) => rf.fitView(Object.assign({ nodes: ids.map((id) => ({ id })), duration: 300, maxZoom: 1.2, padding: 0.6 }, opz || {}));
+    const inquadra = (ids, opz) => rf.fitView(Object.assign({ nodes: ids.map((id) => ({ id })), duration: I.dur(300), maxZoom: 1.2, padding: 0.6 }, opz || {}));
     const vaiOggetto = (id) => { if (!rf.getNode(id)) return; rf.setNodes((ns) => ns.map((x) => (x.selected === (x.id === id) ? x : Object.assign({}, x, { selected: x.id === id })))); inquadra([id]); };
-    const passoPres = (lista2, i) => { const f = lista2[i]; if (!f) return; const ids = [f.id].concat(M.oggetti.tutti().filter((x) => x.id !== f.id && I.dentro(f, x)).map((x) => x.id)); rf.fitView({ nodes: ids.map((id) => ({ id })), padding: 0.04, duration: 400 }); awareness.setLocalStateField('presenta', { cornice: f.id }); };
+    const passoPres = (lista2, i) => { const f = lista2[i]; if (!f) return; const ids = [f.id].concat(M.oggetti.tutti().filter((x) => x.id !== f.id && I.dentro(f, x)).map((x) => x.id)); rf.fitView({ nodes: ids.map((id) => ({ id })), padding: 0.04, duration: I.dur(400) }); awareness.setLocalStateField('presenta', { cornice: f.id }); };
     const avviaPres = () => { const l = I.ordineCornici(M); if (!l.length) return UI.toast('Per presentare aggiungi almeno una cornice'); setPann(null); setPres({ i: 0, lista: l }); try { wrap.current.requestFullscreen && wrap.current.requestFullscreen().catch(() => {}); } catch (e) { /* */ } setTimeout(() => passoPres(l, 0), 120); };
     const vaiPres = (d) => setPres((p) => { if (!p) return p; const i = d === 'inizio' ? 0 : d === 'fine' ? p.lista.length - 1 : Math.max(0, Math.min(p.lista.length - 1, p.i + d)); if (i !== p.i) setTimeout(() => passoPres(p.lista, i), 0); return Object.assign({}, p, { i }); });
-    const esciPres = () => { setPres(null); awareness.setLocalStateField('presenta', null); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ } setTimeout(() => rf.fitView({ duration: 300, padding: 0.15 }), 100); };
+    const esciPres = () => { setPres(null); awareness.setLocalStateField('presenta', null); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ } setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 100); };
     useEffect(() => {
       if (!pres) return;
       const k = (e) => { const m = { ArrowRight: 1, ArrowDown: 1, ' ': 1, PageDown: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1, Home: 'inizio', End: 'fine' }[e.key]; if (m != null) { e.preventDefault(); vaiPres(m); } else if (e.key === 'Escape') esciPres(); };
@@ -131,9 +132,10 @@
     useEffect(() => () => { awareness.setLocalStateField('presenta', null); }, []);
 
     /* ---------- commenti, versioni ---------- */
-    const caricaCommenti = useCallback(() => D.iris.commenti(docId).then(setCommenti).catch(() => {}), [docId]);
+    /* anche i commenti arrivano da altri: ogni campo torna del tipo atteso prima di essere mostrato */
+    const caricaCommenti = useCallback(() => D.iris.commenti(docId).then((l) => setCommenti((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object' && x.id != null).map((x) => ({ id: String(x.id), oggetto: typeof x.oggetto === 'string' ? x.oggetto : '', testo: typeof x.testo === 'string' ? x.testo.slice(0, 5000) : '', autore: typeof x.autore === 'string' ? x.autore : '', il: typeof x.il === 'string' ? x.il : '', risolto: !!x.risolto })))).catch(() => {}), [docId]);
     useEffect(() => { caricaCommenti(); return D.on((m) => { if (m.cosa === 'iris-commenti' && m.doc === docId && !N.Sync.offline) caricaCommenti(); }); }, []);
-    const nCommenti = useMemo(() => { const o = {}; commenti.forEach((x) => { if (!x.risolto) o[x.oggetto] = (o[x.oggetto] || 0) + 1; }); return o; }, [commenti]);
+    const nCommenti = useMemo(() => { const o = Object.create(null); commenti.forEach((x) => { if (!x.risolto) o[x.oggetto] = (o[x.oggetto] || 0) + 1; }); return o; }, [commenti]);
     const apertura = useRef(null);
     useEffect(() => {
       const k = 'iris:auto:' + docId; let fatto = false, ult = null; try { ult = localStorage.getItem(k); } catch (e) { /* */ }
@@ -153,7 +155,7 @@
         const full = await D.iris.leggiVersione(docId, v.id); let c;
         if (String(full.stato).indexOf('json:') === 0) c = JSON.parse(full.stato.slice(5));
         else { const tmp = new Y.Doc(); Y.applyUpdate(tmp, I.deb64(full.stato)); c = I.modello(tmp, { senzaUndo: true }).contenuto(); tmp.destroy(); }
-        M.sostituisci(c); UI.toast('Versione ripristinata'); setTimeout(() => rf.fitView({ duration: 300, padding: 0.15 }), 80);
+        M.sostituisci(c); UI.toast('Versione ripristinata'); setTimeout(() => rf.fitView({ duration: I.dur(300), padding: 0.15 }), 80);
       } catch (e) { UI.errore(e); }
     };
 
@@ -167,9 +169,16 @@
 
     /* ---------- eliminazione ---------- */
     const pulisciAncore = () => { const usate = new Set(); M.connettori.tutti().forEach((e) => { usate.add(e.da); usate.add(e.a); }); M.oggetti.tutti().forEach((o) => { if (o.tipo === 'ancora' && !usate.has(o.id)) M.oggetti.elimina(o.id); }); };
-    const elimina = useCallback((ids) => {
-      const vive = ids.filter((id) => { const o = M.oggetti.leggi(id); return o && !o.bloccato; }); if (!vive.length) return; const s = new Set(vive);
-      M.azione(() => { vive.forEach((id) => M.oggetti.elimina(id)); M.connettori.tutti().forEach((e) => { if (s.has(e.da) || s.has(e.a)) M.connettori.elimina(e.id); }); pulisciAncore(); });
+    /* con il tasto Canc la libreria toglie prima le linee e poi gli oggetti, in due chiamate: le due scritture diventano un solo passo di annulla */
+    const ultimaElim = useRef(0), insieme = (fn) => { if (Date.now() - ultimaElim.current < 120) M.doc.transact(fn, 'azione'); else M.azione(fn); ultimaElim.current = Date.now(); };
+    /* "Annulla" dentro l'avviso (S30): vale finché l'eliminazione è l'ultima modifica */
+    const annullaSeUltima = (voce) => { const p = M.um.undoStack; if (voce && p[p.length - 1] === voce) M.um.undo(); else UI.toast('Dopo ci sono state altre modifiche: usa Annulla nella barra degli strumenti'); };
+    const elimina = useCallback((ids, zitto) => {
+      const veri = ids.filter((id) => M.oggetti.leggi(id)), vive = veri.filter((id) => !M.oggetti.leggi(id).bloccato), s = new Set(vive);
+      if (!vive.length) { if (veri.length && !zitto) UI.toast('Gli oggetti bloccati non si eliminano: sbloccali dal lucchetto'); return; }
+      const n = vive.filter((id) => M.oggetti.leggi(id).tipo !== 'ancora').length;
+      insieme(() => { vive.forEach((id) => M.oggetti.elimina(id)); M.connettori.tutti().forEach((e) => { if (s.has(e.da) || s.has(e.a)) M.connettori.elimina(e.id); }); pulisciAncore(); });
+      if (n > 1 && !zitto) { const voce = M.um.undoStack[M.um.undoStack.length - 1]; UI.toast(n + ' oggetti eliminati', '', { testo: 'Annulla', fai: () => annullaSeUltima(voce) }); }
     }, [M]);
     const eliminaArco = (id) => { if (!ed) return; M.azione(() => { M.connettori.elimina(id); pulisciAncore(); }); };
     const aggiorna = useCallback((id, patch) => { const o = M.oggetti.leggi(id); if (o && o.bloccato && !('bloccato' in patch)) return; M.azione(() => M.oggetti.aggiorna(id, patch)); }, [M]);
@@ -208,7 +217,7 @@
     }, [ed]);
     const onEdgesChange = useCallback((ch) => {
       const rimossi = ch.filter((c) => c.type === 'remove').map((c) => c.id);
-      if (rimossi.length && ed) M.azione(() => { rimossi.forEach((id) => M.connettori.elimina(id)); pulisciAncore(); });
+      if (rimossi.length && ed) insieme(() => { rimossi.forEach((id) => M.connettori.elimina(id)); pulisciAncore(); });
       setArchi((e) => applyEdgeChanges(ch.filter((c) => c.type !== 'remove'), e));
     }, [ed]);
 
@@ -278,6 +287,12 @@
       if (strumento !== 'seleziona') setStrumento('seleziona');
       return o.id;
     }, [M, strumento]);
+    /* con più oggetti selezionati la cornice nasce attorno a loro, invece che al centro della vista */
+    const aggiungiCornice = () => {
+      const d = selOgg.filter((n) => n.type !== 'cornice').map((n) => n.data); if (d.length < 2) return aggiungi('cornice');
+      const m = 30, x0 = Math.min(...d.map((o) => o.x)) - m, y0 = Math.min(...d.map((o) => o.y)) - m, w = Math.max(160, Math.max(...d.map((o) => o.x + o.w)) + m - x0), h = Math.max(120, Math.max(...d.map((o) => o.y + o.h)) + m - y0);
+      return aggiungi('cornice', { w, h }, { x: x0 + w / 2, y: y0 + h / 2 });
+    };
     const prossimoPostit = (id) => {
       const o = M.oggetti.leggi(id); if (!o) return;
       const catena = useRefCatena.current, x0 = catena && catena.id === id ? catena.x0 : o.x, libero = (x, y) => !M.oggetti.tutti().some((q) => q.tipo !== 'cornice' && q.tipo !== 'ancora' && x < q.x + q.w && x + o.w > q.x && y < q.y + q.h && y + o.h > q.y);
@@ -306,20 +321,20 @@
     /* ---------- timer, votazione, reazioni ---------- */
     const sessione = (fn) => M.doc.transact(fn, 'sessione');
     const timerA = useMemo(() => ({
-      avvia: (m) => sessione(() => M.sessione.set('timer', { fine: Date.now() + m * 60000, resto: null, durata: m * 60000, da: io })),
-      pausa: () => sessione(() => { const t = M.sessione.get('timer'); if (t && t.fine) M.sessione.set('timer', Object.assign({}, t, { fine: null, resto: Math.max(0, t.fine - Date.now()) })); }),
-      riprendi: () => sessione(() => { const t = M.sessione.get('timer'); if (t && !t.fine) M.sessione.set('timer', Object.assign({}, t, { fine: Date.now() + t.resto, resto: null })); }),
-      piuUno: () => sessione(() => { const t = M.sessione.get('timer'); if (t) M.sessione.set('timer', t.fine ? Object.assign({}, t, { fine: t.fine + 60000 }) : Object.assign({}, t, { resto: t.resto + 60000 })); }),
+      avvia: (m) => sessione(() => M.sessione.set('timer', { fine: I.adesso() + m * 60000, resto: null, durata: m * 60000, da: io })),
+      pausa: () => sessione(() => { const t = I.sessioneValida(M.sessione).timer; if (t && t.fine) M.sessione.set('timer', Object.assign({}, t, { fine: null, resto: Math.max(0, t.fine - I.adesso()) })); }),
+      riprendi: () => sessione(() => { const t = I.sessioneValida(M.sessione).timer; if (t && !t.fine) M.sessione.set('timer', Object.assign({}, t, { fine: I.adesso() + t.resto, resto: null })); }),
+      piuUno: () => sessione(() => { const t = I.sessioneValida(M.sessione).timer; if (t) M.sessione.set('timer', t.fine ? Object.assign({}, t, { fine: t.fine + 60000 }) : Object.assign({}, t, { resto: t.resto + 60000 })); }),
       ferma: () => sessione(() => M.sessione.delete('timer'))
     }), [M]);
     const nSessione = () => Array.from(M.sessione.keys()).filter((k) => k.indexOf('finito|') === 0);
     const avviaVoto = async () => {
       if (!ed || voto) return; const r = await I.modaleVoto(); if (!r) return; if (r.azzera) M.azzeraVoti();
-      sessione(() => { nSessione().forEach((k) => M.sessione.delete(k)); M.sessione.delete('votoRisultati'); M.sessione.set('voto', { id: U.uid(), da: io, stato: 'attiva', votiPerPersona: r.votiPerPersona, tipi: r.tipi, anonima: r.anonima, fine: r.durata ? Date.now() + r.durata * 60000 : null, avviata: U.ora(), chiusa: null }); });
+      sessione(() => { nSessione().forEach((k) => M.sessione.delete(k)); M.sessione.delete('votoRisultati'); M.sessione.set('voto', { id: U.uid(), da: io, stato: 'attiva', votiPerPersona: r.votiPerPersona, tipi: r.tipi, anonima: r.anonima, fine: r.durata ? I.adesso() + r.durata * 60000 : null, avviata: U.ora(), chiusa: null }); });
       setPann(null);
     };
     const terminaVoto = () => {
-      const v = M.sessione.get('voto'); if (!v || v.stato !== 'attiva') return; const iv = M.indiceVoti(), part = new Set(); Object.keys(iv).forEach((k) => iv[k].forEach((u) => part.add(u)));
+      const v = I.sessioneValida(M.sessione).voto; if (!v || v.stato !== 'attiva') return; const iv = M.indiceVoti(), part = new Set(); Object.keys(iv).forEach((k) => iv[k].forEach((u) => part.add(u)));
       sessione(() => { M.sessione.set('votoRisultati', { il: U.ora(), partecipanti: part.size, totale: Object.keys(iv).reduce((s, k) => s + iv[k].length, 0), classifica: I.classifica(M, iv) }); M.sessione.set('voto', Object.assign({}, v, { stato: 'chiusa', chiusa: U.ora() })); });
     };
     const vota = (id) => {
@@ -331,7 +346,7 @@
     };
     useEffect(() => {
       if (!voto || !voto.fine) return; let t2 = null;
-      const t = setInterval(() => { if (!ed || Date.now() < voto.fine) return; clearInterval(t); if (voto.da === io) terminaVoto(); else t2 = setTimeout(() => { const v = M.sessione.get('voto'); if (v && v.stato === 'attiva') terminaVoto(); }, 1000 + Math.random() * 2000); }, 1000);
+      const t = setInterval(() => { if (!ed || I.adesso() < voto.fine) return; clearInterval(t); if (voto.da === io) terminaVoto(); else t2 = setTimeout(() => { const v = I.sessioneValida(M.sessione).voto; if (v && v.stato === 'attiva') terminaVoto(); }, 1000 + Math.random() * 2000); }, 1000);
       return () => { clearInterval(t); clearTimeout(t2); };
     }, [voto && voto.id]);
     const ultimaReaz = useRef(0);
@@ -340,11 +355,17 @@
 
     /* ---------- appunti, duplica, ordine ---------- */
     const selezionaId = (ids) => { const s = new Set(ids); setNodi((ns) => ns.map((n) => (n.selected === s.has(n.id) ? n : Object.assign({}, n, { selected: !n.selected })))); };
+    /* stesso tipo e stesso colore (o stessa emoji) degli oggetti selezionati */
+    const simili = () => {
+      const chiave = (n) => n.type + '|' + (n.data.colore || '') + '|' + (n.data.emoji || ''), k = new Set(selOgg.map(chiave)); if (!k.size) return;
+      const ids = nodi.filter((n) => n.type !== 'ancora' && k.has(chiave(n))).map((n) => n.id); gruppoAperto.current = null; selezionaId(ids);
+      if (ids.length <= selOgg.length) UI.toast('Non ci sono altri oggetti simili');
+    };
     const selezionaTutto = () => { const ids = nodi.filter((n) => n.type !== 'ancora').map((n) => n.id); selezionaId(ids); };
     const copia = (taglia, ev) => {
       if (!selId.length) return false; const a = I.scriviAppunti(I.raccogli(M, selId), docId);
       try { if (ev && ev.clipboardData) { const v = I.versioniAppunti(a); ev.clipboardData.setData('text/plain', v.testo || 'iris-appunti:' + a.id); ev.clipboardData.setData('text/html', v.html); ev.preventDefault(); } else if (navigator.clipboard) navigator.clipboard.writeText('iris-appunti:' + a.id).catch(() => {}); } catch (e) { /* */ }
-      if (taglia && ed) elimina(selId); else UI.toast('Copiato'); return true;
+      if (taglia && ed) elimina(selId, true); else UI.toast('Copiato'); return true;
     };
     const incollaInterno = async (p) => { const a = I.leggiAppunti(); if (!a || !ed) return; const ids = await I.incollaContenuto({ M, docId }, a, p || ultimoCursore.current); if (ids.length) { daSel.current = new Set(ids); setNodi((ns) => ns.map((n) => (n.selected ? Object.assign({}, n, { selected: false }) : n))); setTimeout(() => selezionaId(ids), 30); } };
     const duplica = async () => { if (!ed || !selId.length) return; const a = Object.assign({}, I.scriviAppunti(I.raccogli(M, selId), docId)); const ids = await I.incollaContenuto({ M, docId }, a, null); if (ids.length) setTimeout(() => selezionaId(ids), 30); };
@@ -356,8 +377,8 @@
     };
     const ultimoMuovi = useRef(0);
     const modificaTesto = () => { if (selOgg.length !== 1) return false; const o = selOgg[0].data; if (o.bloccato || !['postit', 'testo', 'forma', 'cornice', 'link'].includes(o.tipo)) return false; setModTesto(o.id); return true; };
-    const zoom = (f, a) => { if (a) rf.zoomTo(a, { duration: 150 }); else if (f > 1) rf.zoomIn({ duration: 150 }); else rf.zoomOut({ duration: 150 }); };
-    const adatta = (conSel) => { if (conSel && selOgg.length) inquadra(selId, { padding: 0.3, maxZoom: 2 }); else rf.fitView({ duration: 300, padding: 0.15 }); };
+    const zoom = (f, a) => { if (a) rf.zoomTo(a, { duration: I.dur(150) }); else if (f > 1) rf.zoomIn({ duration: I.dur(150) }); else rf.zoomOut({ duration: I.dur(150) }); };
+    const adatta = (conSel) => { if (conSel && selOgg.length) inquadra(selId, { padding: 0.3, maxZoom: 2 }); else rf.fitView({ duration: I.dur(300), padding: 0.15 }); };
     const esc = () => {
       if (pres) return; gruppoAperto.current = null; if (multi) { setMulti(false); store.setState({ multiSelectionActive: false }); } if (strumento !== 'seleziona') setStrumento('seleziona');
       setNodi((ns) => ns.map((n) => (n.selected ? Object.assign({}, n, { selected: false }) : n))); setArchi((es) => es.map((e) => (e.selected ? Object.assign({}, e, { selected: false }) : e)));
@@ -373,12 +394,20 @@
     const commentaSel = () => { if (selId.length) { setPann('commenti'); setFocus({ id: selId[0], nuovo: true }); } };
     const api = {
       ed, M, docId, io, annulla: () => M.um.undo(), ripeti: () => M.um.redo(), selezionaTutto, duplica, raggruppa: () => I.raggruppa(M, selId), separa: () => I.separa(M, selId), bloccaSblocca, cerca: () => setPann('cerca'), zoom, adatta, scorciatoie: I.mostraScorciatoie, esc,
-      modificaTesto, ordine: (av) => I.ordina(M, selId, av), haSelezione: () => selId.length > 0, muovi, fermaSegui, strumento: (s) => { if (s === 'seleziona' || s === 'mano' || ed) setStrumento(s); }, aggiungi: (t) => aggiungi(t), linea: () => creaLinea('dritta'),
+      modificaTesto, ordine: (av) => I.ordina(M, selId, av), haSelezione: () => selId.length > 0, muovi, fermaSegui, strumento: (s) => { if (s === 'seleziona' || s === 'mano' || ed) setStrumento(s); }, aggiungi: (t) => (t === 'cornice' ? aggiungiCornice() : aggiungi(t)), linea: () => creaLinea('dritta'), simili,
       haAppunti: () => !!I.leggiAppunti(), copia: () => copia(false), taglia: () => copia(true), incolla: () => incollaInterno(), commenta: commentaSel, elimina: () => elimina(selId), inGruppo: () => selOgg.some((n) => n.data.gruppo), nSel: () => selOgg.length, tuttiBloccati: () => selOgg.length > 0 && selOgg.every((n) => n.data.bloccato),
       allinea: (m) => I.allinea(M, selId, m), distribuisci: (a) => I.distribuisci(M, selId, a), griglia: () => I.disponiInGriglia(M, selId), colora: (k) => M.azione(() => selOgg.forEach((n) => { if (n.data.colore && !n.data.bloccato && ['postit', 'forma'].includes(n.type)) M.oggetti.aggiorna(n.id, { colore: k }); })),
-      blocca: (si) => I.blocca(M, selId, si), azzeraRisposte: (id) => M.doc.transact(() => Array.from(M.risposte.keys()).forEach((k) => { if (k.indexOf(id + '|') === 0) M.risposte.delete(k); }), 'voto'), duplicaSel: duplica, menuAltro
+      blocca: (si) => I.blocca(M, selId, si), duplicaSel: duplica, menuAltro,
+      /* le risposte non passano dall'annulla della lavagna: l'avviso offre di rimetterle (P9) */
+      azzeraRisposte: (id) => {
+        const prima = []; M.risposte.forEach((v, k) => { if (k.indexOf(id + '|') === 0) prima.push([k, v]); }); if (!prima.length) return UI.toast('Non ci sono risposte da azzerare');
+        M.doc.transact(() => prima.forEach(([k]) => M.risposte.delete(k)), 'voto');
+        UI.toast(prima.length === 1 ? '1 risposta azzerata' : prima.length + ' risposte azzerate', '', { testo: 'Annulla', fai: () => M.doc.transact(() => prima.forEach(([k, v]) => { if (!M.risposte.has(k)) M.risposte.set(k, v); }), 'voto') });
+      }
     };
     const apiRef = useRef(api); apiRef.current = api;
+    const [pile, setPile] = useState([false, false]);
+    useEffect(() => { const um = M.um, ev = ['stack-item-added', 'stack-item-popped', 'stack-cleared'], f = () => { const a = um.undoStack.length > 0, b = um.redoStack.length > 0; setPile((p) => (p[0] === a && p[1] === b ? p : [a, b])); }; ev.forEach((e) => um.on(e, f)); f(); return () => ev.forEach((e) => um.off(e, f)); }, [M]);
     useEffect(() => { const h = I.tastiera({ get ed() { return apiRef.current.ed; }, annulla: () => apiRef.current.annulla(), ripeti: () => apiRef.current.ripeti(), selezionaTutto: () => apiRef.current.selezionaTutto(), duplica: () => apiRef.current.duplica(), separa: () => apiRef.current.separa(), raggruppa: () => apiRef.current.raggruppa(), bloccaSblocca: () => apiRef.current.bloccaSblocca(), cerca: () => apiRef.current.cerca(), zoom: (f, a) => apiRef.current.zoom(f, a), adatta: (s) => apiRef.current.adatta(s), scorciatoie: () => apiRef.current.scorciatoie(), esc: () => apiRef.current.esc(), modificaTesto: () => apiRef.current.modificaTesto(), ordine: (a) => apiRef.current.ordine(a), muovi: (d) => apiRef.current.muovi(d), haSelezione: () => apiRef.current.haSelezione(), fermaSegui: () => apiRef.current.fermaSegui(), strumento: (s) => apiRef.current.strumento(s), aggiungi: (t) => apiRef.current.aggiungi(t), linea: () => apiRef.current.linea() });
       const g = (e) => { if (apiRef.current && !document.querySelector('.react-flow__pane') ) return; h(e); };
       addEventListener('keydown', g); return () => removeEventListener('keydown', g); }, []);
@@ -395,9 +424,9 @@
         if (/^iris-appunti:/.test(t) && a && 'iris-appunti:' + a.id === t) { e.preventDefault(); return void incollaInterno(); }
         e.preventDefault();
         if (/^https?:\/\/\S+$/i.test(t)) return void aggiungiLink(t, dove);
-        const righe = t.split(/\r?\n/).filter((x) => x.trim());
-        if (righe.length >= 2 && righe.length <= 50) { const id = aggiungi('postit', { testo: t.slice(0, 2000) }, dove, true); UI.toast('Testo incollato in un post-it', '', { testo: 'Un post-it per riga', fai: () => { const x0 = dove.x - 400; M.azione(() => { M.oggetti.elimina(id); righe.forEach((r, i) => M.oggetti.crea({ id: U.uid(), tipo: 'postit', x: Math.round(x0 + (i % 5) * 180), y: Math.round(dove.y - 70 + Math.floor(i / 5) * 160), w: 160, h: 140, testo: r.trim().slice(0, 500), colore: I.COLORI.giallo, z: I.maxZ(M) + 1 + i, autore: io })); }); } }); return; }
-        aggiungi('postit', { testo: t.slice(0, 2000) }, dove, true);
+        const righe = t.split(/\r?\n/).filter((x) => x.trim()), lungo = t.length > 2000 ? 'Testo lungo: nel post-it ci sono i primi 2.000 caratteri' : '';
+        if (righe.length >= 2 && righe.length <= 50) { const id = aggiungi('postit', { testo: t.slice(0, 2000) }, dove, true); UI.toast(lungo || 'Testo incollato in un post-it', '', { testo: 'Un post-it per riga', fai: () => { const x0 = dove.x - 400; if (righe.some((r) => r.trim().length > 500)) UI.toast('Le righe più lunghe sono state accorciate a 500 caratteri'); M.azione(() => { M.oggetti.elimina(id); righe.forEach((r, i) => M.oggetti.crea({ id: U.uid(), tipo: 'postit', x: Math.round(x0 + (i % 5) * 180), y: Math.round(dove.y - 70 + Math.floor(i / 5) * 160), w: 160, h: 140, testo: r.trim().slice(0, 500), colore: I.COLORI.giallo, z: I.maxZ(M) + 1 + i, autore: io })); }); } }); return; }
+        aggiungi('postit', { testo: t.slice(0, 2000) }, dove, true); if (lungo) UI.toast(lungo);
       };
       document.addEventListener('copy', c1); document.addEventListener('cut', c2); document.addEventListener('paste', p1);
       return () => { document.removeEventListener('copy', c1); document.removeEventListener('cut', c2); document.removeEventListener('paste', p1); };
@@ -419,7 +448,7 @@
       if (anteprima.current) anteprima.current.setAttribute('d', 'M' + t.pts.map((q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L'));
     };
     const penSu = () => {
-      if (gomma.current) { const ids = Array.from(gomma.current); gomma.current = null; document.querySelectorAll('.cancellando').forEach((n) => n.classList.remove('cancellando')); if (ids.length) elimina(ids); return; }
+      if (gomma.current) { const ids = Array.from(gomma.current); gomma.current = null; document.querySelectorAll('.cancellando').forEach((n) => n.classList.remove('cancellando')); if (ids.length) elimina(ids, true); return; }
       const t = tratto.current; tratto.current = null; if (anteprima.current) anteprima.current.setAttribute('d', ''); if (!t) return;
       const sp = t.evid ? 16 : pen.spessore; let pts = t.pts.length < 2 ? [t.pts[0], [t.pts[0][0] + 0.1, t.pts[0][1]]] : I.semplificaTratto(t.pts, 0.75 / rf.getZoom());
       const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), x = Math.min(...xs) - sp / 2, y = Math.min(...ys) - sp / 2, w = Math.max(Math.max(...xs) - Math.min(...xs) + sp, 1), h = Math.max(Math.max(...ys) - Math.min(...ys) + sp, 1);
@@ -432,8 +461,8 @@
     const menuLaterale = (e, voci) => { UI.menu(e.currentTarget, voci, { destra: false }); latoBarra(e.currentTarget); };
     const menuLinee = (e) => menuLaterale(e, [{ testo: 'Linea dritta', ico: 'line', fai: () => creaLinea('dritta') }, { testo: 'Freccia', ico: 'arrow', fai: () => creaLinea('freccia') }, { testo: 'Freccia doppia', ico: 'arrow', fai: () => creaLinea('doppia') }, { testo: 'Linea curva', ico: 'line', fai: () => creaLinea('curva') }, { testo: 'Connettore ortogonale', ico: 'line', fai: () => creaLinea('ortogonale') }]);
     const menuPenna = (e) => {
-      const c = Object.values(I.TRATTI);
-      const p = UI.pop(e.currentTarget, '<div class="menu"><button data-s="penna" class="' + (strumento === 'penna' ? 'on' : '') + '">' + UI.ico('pen') + '<span>Penna</span></button><button data-s="evid" class="' + (strumento === 'evid' ? 'on' : '') + '">' + UI.ico('highlight') + '<span>Evidenziatore</span></button><button data-s="gomma" class="' + (strumento === 'gomma' ? 'on' : '') + '">' + UI.ico('eraser') + '<span>Gomma</span></button><hr><div class="pen-col">' + c.map((k) => '<button class="cs' + (pen.colore === k ? ' on' : '') + '" data-c="' + k + '" style="background:' + k + '" aria-label="Colore ' + k + '"></button>').join('') + '</div><div class="pen-sp">' + [2, 4, 8].map((k) => '<button class="btn sm' + (pen.spessore === k ? ' attivo' : '') + '" data-k="' + k + '">' + k + ' px</button>').join('') + '</div></div>', { noFocus: true }); latoBarra(e.currentTarget);
+      const c = Object.values(I.TRATTI), nomi = Object.keys(I.TRATTI);
+      const p = UI.pop(e.currentTarget, '<div class="menu"><button data-s="penna" class="' + (strumento === 'penna' ? 'on' : '') + '">' + UI.ico('pen') + '<span>Penna</span></button><button data-s="evid" class="' + (strumento === 'evid' ? 'on' : '') + '">' + UI.ico('highlight') + '<span>Evidenziatore</span></button><button data-s="gomma" class="' + (strumento === 'gomma' ? 'on' : '') + '">' + UI.ico('eraser') + '<span>Gomma</span></button><hr><div class="pen-col">' + c.map((k, i) => '<button class="cs' + (pen.colore === k ? ' on' : '') + '" data-c="' + k + '" style="background:' + I.vivo(k) + '" title="' + nomi[i] + '" aria-label="Colore ' + nomi[i] + '"></button>').join('') + '</div><div class="pen-sp">' + [2, 4, 8].map((k) => '<button class="btn sm' + (pen.spessore === k ? ' attivo' : '') + '" data-k="' + k + '">' + k + ' px</button>').join('') + '</div></div>', { noFocus: true }); latoBarra(e.currentTarget);
       p.onclick = (ev) => { const s = ev.target.closest('[data-s]'), cc = ev.target.closest('[data-c]'), kk = ev.target.closest('[data-k]'); if (s) { UI.chiudiPop(); setStrumento(s.dataset.s); } else if (cc) { const n = Object.assign({}, pen, { colore: cc.dataset.c }); setPen(n); I.salvaPref('penna', n); p.querySelectorAll('.cs').forEach((x) => x.classList.toggle('on', x === cc)); } else if (kk) { const n = Object.assign({}, pen, { spessore: +kk.dataset.k }); setPen(n); I.salvaPref('penna', n); p.querySelectorAll('[data-k]').forEach((x) => x.classList.toggle('attivo', x === kk)); } };
     };
     const menuAllega = (e) => menuLaterale(e, [{ testo: 'Immagine', ico: 'image', fai: async () => { const [f] = await U.scegliFile('image/*'); if (f) aggiungiFile(f, null, 0); } }, { testo: 'File', ico: 'file', fai: async () => { const fs = await U.scegliFile('', true); fs.forEach((f, i) => aggiungiFile(f, i ? (() => { const c = centro(); return { x: c.x + i * 24, y: c.y + i * 24 }; })() : null, 0)); } }, { testo: 'Link', ico: 'link', fai: () => aggiungiLink(null) }]);
@@ -448,8 +477,10 @@
       const c = centro(), dx = Math.round(c.x - (minX + maxX) / 2), dy = Math.round(c.y - (minY + maxY) / 2), z = I.maxZ(M);
       daSel.current = new Set(t0.oggetti.map((o) => o.id));
       M.azione(() => { t0.oggetti.forEach((o) => M.oggetti.crea(Object.assign({}, o, { x: o.x + dx, y: o.y + dy, z: o.tipo === 'cornice' ? 0 : z + (o.z || 1) }))); t0.connettori.forEach((e) => M.connettori.crea(e)); });
-      setTimeout(() => rf.fitView({ nodes: t0.oggetti.map((o) => ({ id: o.id })), duration: 300, padding: 0.15 }), 80); UI.toast('Template inserito: trascinalo per spostarlo tutto insieme');
+      setTimeout(() => rf.fitView({ nodes: t0.oggetti.map((o) => ({ id: o.id })), duration: I.dur(300), padding: 0.15 }), 80); UI.toast('Template inserito: trascinalo per spostarlo tutto insieme');
     };
+    /* durante una votazione a voti nascosti nemmeno gli export mostrano i voti degli altri */
+    const votiVisibili = () => { if (!(voto && voto.anonima)) return voti; const o = {}; Object.keys(voti).forEach((k) => { if (voti[k].includes(io)) o[k] = [io]; }); return o; };
     const menuEsporta = (e) => {
       const f = (formato, ambito, extra) => () => I.esporta(Object.assign({ M, wrap: wrap.current, info, formato, ambito }, extra || {}));
       const corn = selOgg.length === 1 && selOgg[0].type === 'cornice' ? selOgg[0].data : null;
@@ -458,7 +489,7 @@
         corn ? { testo: 'Cornice selezionata in PNG', ico: 'image', fai: f('png', 'cornice', { cornice: corn }) } : { testo: 'Per una cornice, selezionala prima', disab: true, fai: () => {} },
         corn ? { testo: 'Cornice selezionata in PDF', ico: 'file', fai: f('pdf', 'cornice', { cornice: corn }) } : null,
         { testo: 'Tutte le cornici in PDF, una per pagina', ico: 'file', disab: !cornici.length, fai: f('pdf', 'cornici', { cornici: cornici }) }, '-',
-        { testo: 'Post-it in CSV', ico: 'table', fai: () => I.esportaCsv(M, voti, info) }, { testo: 'Lavagna in un file (.json)', ico: 'down', fai: () => I.esportaFile(info, N.Shell.cfg.esportaContenuto).catch(UI.errore) }].filter(Boolean));
+        { testo: 'Riepilogo in testo', ico: 'list', fai: () => I.esportaRiepilogo(M, votiVisibili(), info) }, { testo: 'Post-it in CSV', ico: 'table', fai: () => I.esportaCsv(M, votiVisibili(), info) }, { testo: 'Lavagna in un file (.json)', ico: 'down', fai: () => I.esportaFile(info, N.Shell.cfg.esportaContenuto).catch(UI.errore) }].filter(Boolean));
     };
     const menuVista = (e) => UI.menu(e.currentTarget, [
       { testo: 'Cerca nella lavagna', ico: 'search', fai: () => setPann('cerca') }, { testo: 'Cornici e presentazione', ico: 'frames', fai: () => setPann('cornici') }, '-',
@@ -525,25 +556,25 @@
         ${mappa ? html`<${MiniMap} pannable=${true} zoomable=${true} nodeColor=${(n) => n.data.colore || '#C9D1D3'} />` : null}
         <${I.BarraZoom} a=${{ cornici: () => setPann(pann === 'cornici' ? null : 'cornici'), zoom, adatta, scorciatoie: I.mostraScorciatoie }} pannCornici=${pann === 'cornici'} />
         <${I.Strato} awareness=${awareness} M=${M} mostra=${mostraCursori} contorni=${contorni} muove=${muove} guide=${guide} />
-        ${pennaAttiva ? html`<${ViewportPortal}><svg className="pen-anteprima" style=${{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}><path ref=${anteprima} d="" fill="none" stroke=${pen.colore} strokeWidth=${strumento === 'evid' ? 16 : pen.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${strumento === 'evid' ? 0.35 : 1} /></svg><//>` : null}
+        ${pennaAttiva ? html`<${ViewportPortal}><svg className="pen-anteprima" style=${{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}><path ref=${anteprima} d="" fill="none" style=${{ stroke: I.vivo(pen.colore) }} strokeWidth=${strumento === 'evid' ? 16 : pen.spessore} strokeLinecap="round" strokeLinejoin="round" opacity=${strumento === 'evid' ? 0.35 : 1} /></svg><//>` : null}
         ${barraUna ? html`<${I.BarraOggetto} n=${sel[0]} a=${{ duplica, elimina: () => elimina(selId), blocca: (s) => I.blocca(M, selId, s), azzeraRisposte: api.azzeraRisposte, menuAltro }} />` : null}
         ${barraMulti ? html`<${I.BarraSelezione} ids=${selOgg.map((n) => n.id)} nOggetti=${selOgg.length} raggruppati=${selOgg.some((n) => n.data.gruppo)} bloccati=${api.tuttiBloccati()} colori=${selOgg.some((n) => ['postit', 'forma'].includes(n.type))} a=${Object.assign({}, api, { commenta: commentaSel, elimina: () => elimina(selId) })} />` : null}
       <//>
       ${ed && !pres ? html`<div className="strumenti" role="toolbar" aria-label="Strumenti">
         <button className=${strumento === 'seleziona' ? 'on' : ''} title="Seleziona (V)" aria-label="Seleziona" onClick=${() => setStrumento('seleziona')}><${Ico} n="pointer" /><small>Seleziona</small></button>
         <button className=${strumento === 'mano' ? 'on' : ''} title="Mano (H)" aria-label="Mano" onClick=${() => setStrumento('mano')}><${Ico} n="hand" /><small>Mano</small></button>
-        ${tocco ? html`<button className=${multi ? 'on' : ''} title="Più oggetti: ogni tocco aggiunge alla selezione" aria-label="Più oggetti" onClick=${() => { store.setState({ multiSelectionActive: !multi }); setMulti(!multi); }}><${Ico} n="check" /><small>Più oggetti</small></button>` : null}
+        ${tocco ? html`<button className=${multi ? 'on' : ''} title="Più oggetti: ogni tocco aggiunge alla selezione" aria-label="Più oggetti" onClick=${() => { store.setState({ multiSelectionActive: !multi }); setMulti(!multi); }}><${Ico} n="check" /><small>Più</small></button>` : null}
         <hr /><button title="Template" aria-label="Template" onClick=${menuTemplate}><${Ico} n="grid" /><small>Template</small></button>
         <button title="Post-it (N)" aria-label="Post-it" draggable=${true} onDragStart=${(e) => { e.dataTransfer.setData('iris/strumento', 'postit'); }} onClick=${() => aggiungi('postit')}><span className="tpost" /><small>Post-it</small></button>
         <button title="Testo (T)" aria-label="Testo" onClick=${() => aggiungi('testo')}><b className="ttxt">T</b><small>Testo</small></button>
         <button title="Forme (S)" aria-label="Forme" data-pop="" onClick=${menuForme}><span className="tforma" /><small>Forme</small></button>
         <button title="Linee (L)" aria-label="Linee" data-pop="" onClick=${menuLinee}><${Ico} n="line" /><small>Linee</small></button>
         <button className=${pennaAttiva ? 'on' : ''} title="Penna (P)" aria-label="Penna" data-pop="" onClick=${menuPenna}><${Ico} n=${strumento === 'evid' ? 'highlight' : strumento === 'gomma' ? 'eraser' : 'pen'} /><small>Penna</small></button>
-        <button title="Cornice (F)" aria-label="Cornice" onClick=${() => aggiungi('cornice')}><span className="tcorn" /><small>Cornice</small></button>
+        <button title=${selOgg.length > 1 ? 'Cornice attorno alla selezione (F)' : 'Cornice (F)'} aria-label="Cornice" onClick=${aggiungiCornice}><span className="tcorn" /><small>Cornice</small></button>
         <button title="Allega" aria-label="Allega" data-pop="" onClick=${menuAllega}><${Ico} n="attach" /><small>Allega</small></button>
         <button title="Altro" aria-label="Altro" data-pop="" onClick=${menuAltroStr}><${Ico} n="more" /><small>Altro</small></button>
-        <hr /><button title="Annulla (Ctrl+Z)" aria-label="Annulla" onClick=${() => M.um.undo()}><${Ico} n="undo" /><small>Annulla</small></button>
-        <button title="Ripeti (Ctrl+Maiusc+Z)" aria-label="Ripeti" onClick=${() => M.um.redo()}><${Ico} n="redo" /><small>Ripeti</small></button><span className="si"><${Info} id="strumenti" /></span></div>` : null}
+        <hr /><button title="Annulla (Ctrl+Z)" aria-label="Annulla" disabled=${!pile[0]} onClick=${() => M.um.undo()}><${Ico} n="undo" /><small>Annulla</small></button>
+        <button title="Ripeti (Ctrl+Maiusc+Z)" aria-label="Ripeti" disabled=${!pile[1]} onClick=${() => M.um.redo()}><${Ico} n="redo" /><small>Ripeti</small></button><span className="si"><${Info} id="strumenti" /></span></div>` : null}
       <div className="azlav">
         <${I.Presenza} awareness=${awareness} a=${{ ed, segui, vaiDa: (x) => { const v = x.s.vista; if (v) vaiAlla(v); }, portaTutti, smettiRichiamo: () => awareness.setLocalStateField('richiamo', null), richiamoAttivo: !!(awareness.getLocalState() || {}).richiamo }} />
         <${I.Timer} timer=${sess.timer} ed=${ed} a=${timerA} /><${I.MenuReazioni} reagisci=${reagisci} />
@@ -557,7 +588,7 @@
       ${seguito ? html`<div className="segui-pill" style=${{ borderColor: seguito.colore }}>Stai seguendo ${seguito.nome} <button className="btn sm" onClick=${fermaSegui}>Smetti</button></div>` : null}
       <${I.PillolaPresentatore} awareness=${awareness} nascosta=${!!pres || !!seguito} segui=${segui} />
       ${riceve ? html`<div className="drop-msg">Rilascia per aggiungere</div>` : null}
-      ${vuota ? html`<div className="suggerimento">${ed ? 'Doppio clic sulla lavagna per un post-it, oppure scegli uno strumento a sinistra.' : 'La lavagna è vuota.'}</div>` : null}
+      ${vuota && !pres ? html`<div className="suggerimento">${ed ? html`<p>${(tocco ? 'Tocca due volte la lavagna' : 'Doppio clic sulla lavagna') + ' per un post-it, oppure scegli uno strumento o un template dalla barra.'}</p><div className="sug-az"><button className="btn sm" onClick=${() => aggiungi('postit')}>Scrivi la prima idea</button></div>` : 'La lavagna è vuota: quando qualcuno aggiunge qualcosa lo vedi comparire qui.'}</div>` : null}
       ${voto ? html`<${I.BandaVoto} voto=${voto} miei=${miei} awareness=${awareness} finiti=${sess.finiti} io=${io} ed=${ed} puoGestire=${ed && (voto.da === io || ruolo === 'proprietario')} a=${{ hoFinito: () => sessione(() => M.sessione.set('finito|' + io, voto.id)), termina: terminaVoto }} />` : null}
       ${pres ? html`<${I.BarraPresentazione} i=${pres.i} n=${pres.lista.length} avanti=${() => vaiPres(1)} indietro=${() => vaiPres(-1)} esci=${esciPres} />` : null}
       ${pann === 'commenti' ? html`<${I.PannelloCommenti} commenti=${commenti} M=${M} focus=${focus} setFocus=${setFocus} docId=${docId} ruolo=${ruolo} vai=${vaiOggetto} chiudi=${() => setPann(null)} />` : null}
@@ -575,6 +606,8 @@
     const box = el.querySelector('.iris-root'); box.innerHTML = '';
     const root = L.ReactDOMClient.createRoot(box);
     root.render(html`<${ReactFlowProvider}><${Lavagna} conn=${conn} info=${info} /><//>`);
-    return { chiudi() { root.unmount(); conn.chiudi(); } };
+    /* alla chiusura l'anteprima per la pagina iniziale segue il contenuto (piano 377); resta sul dispositivo */
+    const anteprima = () => { try { const c = I.modello(conn.doc, { senzaUndo: true }).contenuto(), k = 'ianteprima:' + info.id; (c.oggetti.length ? N.KV.set(k, I.anteprima(c, 160, 100)) : N.KV.del(k)).catch(() => {}); } catch (e) { /* l'anteprima è un di più */ } };
+    return { chiudi() { anteprima(); root.unmount(); conn.chiudi(); } };
   };
 })(window.N = window.N || {});

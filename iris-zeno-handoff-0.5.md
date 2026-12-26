@@ -48,13 +48,40 @@
 
 ## Da fare
 
-1. **Simo, configurazione email** (voce C10 del piano), da fare prima della fase 2: scegliere un servizio SMTP con sede in UE per `noreply@nautargo.com`; verificare il dominio `nautargo.com` (SPF, DKIM, DMARC con `p=none` all'inizio); in Supabase, Authentication, SMTP personalizzato con nome `nautargo`, modello "Magic Link" da `docs/email/`, scadenza del codice a 600 secondi e limiti di invio; prova di consegna a Gmail, Outlook e iCloud.
+1. **Simo, email e dominio**, prima di mettere in linea la versione con il server: in Brevo autenticare il dominio `nautargo.com` e creare una chiave API; su Aruba aggiungere i record DNS che Brevo indica (DKIM, codice Brevo, DMARC con `p=none` all'inizio); nel Worker `nucleo` impostare il segreto `BREVO_API_KEY`; prova di consegna a Gmail, Outlook e iCloud. I passi sono in `server/README.md`.
 2. **Pubblicazione**: verificare con il sito in https che compaia il toast "Nuova versione disponibile" al secondo caricamento; provare su un telefono vero tocco, disegno e selezione multipla.
-3. **zeno**: replicare le modifiche del nucleo qui sopra.
-4. **Fase 2**: adattatore Supabase (`signInWithOtp`, `verifyOtp`), awareness su un canale Realtime, timer con ora del server, file nello Storage con URL firmati, pulizia dei file orfani, "I miei template" come tabella.
+3. **Dati della modalità prova**: chi ha lavagne o board solo sul dispositivo le porta sul server con Backup (scarica prima dell'aggiornamento, ripristina dopo l'accesso).
+4. **Rimasti dalla fase 2**: pulizia dei file orfani, "I miei template" e anteprime della home sul server (oggi restano sul dispositivo), accesso unico tra iris e zeno (oggi si entra una volta per app), voto del Lettore.
+5. **Da decidere**: informativa sulla privacy da collegare alla schermata di accesso; protezione delle richieste di codice con una verifica anti-automatismi, se l'abuso dovesse presentarsi; tasto Indietro del telefono che chiude le finestre (S33); prova su telefono vero.
+
+## Versione 0.6 - dotazione comune e revisione (25/12/2026)
+
+Costruita con fabbrica 0.5 (`linee-guida.md` della repo fabbrica). Le app esistenti non hanno obbligo di adeguamento: qui si è applicata la dotazione comune lasciando a ogni app palette, marchio e lessico.
+
+1. **Regole di fabbrica nel nucleo**: schermata di avvio con tre scelte (R1), versione a vista e scritta solo in `versione.js` (R2, R11), Impostazioni dall'ingranaggio in barra (R3), "i" con "Approfondisci" e Guida a voci chiudibili (R4, R5), contrasti misurati nei due temi (R6, `prove/contrasti.js`), nome dello studio (R7), schermate strette senza scorrimento laterale (R8), avviso di versione nuova che salva prima di ricaricare (R9), esito del salvataggio dichiarato (R10). Prove in `prove/guscio.js`.
+2. **Sicurezza, da revisione indipendente**: dati condivisi validati in un punto solo in ogni app e sul server, regola di sicurezza dei contenuti nelle pagine (niente script in linea), codice di accesso legato a chi lo chiede, link dell'email e di invito con conferma, email visibili solo a chi serve, limiti di dimensione e di invio.
+3. **Funzioni comuni nuove**: uscire da un documento condiviso, eliminazione definitiva dal cestino, eliminazione del conto, uscita da tutti i dispositivi (le ultime due solo con il server).
+4. **iris**: riepilogo in testo, cornice attorno alla selezione, seleziona simili, condivisione di sistema sul telefono; timer con l'ora del server; tema scuro e telefono rivisti; eliminazioni annullabili.
+5. **zeno**: elementi in ritardo, "Le mie attività" per scadenza, scadenze in un file di calendario (.ics), board da un modello, cestino della board; coda delle modifiche riscritta.
+6. **Deroghe dichiarate**: marchio dello splash a comparsa semplice e non disegnato (B1, L2); ripristino da backup che aggiunge copie invece di "Sostituisci / Unisci" (B22); dati sul server nautargo e accesso con conto (P6), perché la collaborazione lo richiede; app in più file (B27).
+
+### Scelte orizzontali
+
+1. Service worker comune (`nucleo/servizio.js`) con memoria nominata da versione e build, e versione nuova che entra solo su richiesta.
+2. Misura dei contrasti con aggiunte dichiarate dall'app (`prove/contrasti-app.js`).
+3. Server senza stato della lavagna: conserva e inoltra gli aggiornamenti, la copia compatta la manda un client; regge il piano gratuito.
+4. Codice di accesso legato al browser che lo chiede, con il link come via di riserva.
+5. Validazione dei dati condivisi in ingresso (una funzione per tipo) più escape in uscita.
+
+## Fase 2 - server su Cloudflare (fatta)
+
+1. **Scelta**: al posto di Supabase, un Worker con database D1 e un Durable Object per documento; il codice è in `server/`, la descrizione in `server/README.md`.
+2. **Nelle app**: `nucleo/dati-nuvola.js` (stesse funzioni di `nucleo/dati.js`), `ProviderNuvola` in `js/sync.js`, indirizzo del server in `nucleo/config.js`. In locale le app restano in modalità prova, salvo `localStorage['np:api']`.
+3. **zeno**: nucleo allineato alla 0.5 e identico a quello di iris; prove in `prove/fumo.js` e `prove/nuvola.js` del suo repository.
+4. **Prove**: `server/prove/server.mjs`, `prove/nuvola.js`.
 
 ## Punti aperti
 
 1. Fornitore SMTP e GDPR (punti 372 e 374 delle istruzioni 0.4).
 2. Per R4: come Meridian riconosce l'utente (punto 365 delle istruzioni 0.4).
-3. Voto del Lettore in fase 2: valutare una funzione del server.
+3. Voto del Lettore: sul server il Lettore non modifica la lavagna, quindi non vota; valutare una funzione del server.

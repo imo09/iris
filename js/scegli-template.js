@@ -37,7 +37,7 @@
           (f.id !== 'vuota' ? '<label class="sw"><input type="checkbox" name="cornice"' + (cornice ? ' checked' : '') + '><span>Inserisci dentro una cornice con il nome del template</span></label>' : '') +
           '<div class="azioni"><button class="btn" data-x>Annulla</button><button class="btn pri" data-conferma>' + (nuova ? 'Crea lavagna' : 'Inserisci') + '</button></div></div>'; return; }
       let h = testa();
-      if (cur === 'miei') h += miei.length ? '<div class="tp-griglia">' + miei.filter((t) => !q.trim() || I.normalizza(t.nome).includes(I.normalizza(q.trim()))).map((t) => '<div class="tp-sch tp-mio" data-mio="' + t.id + '" role="button" tabindex="0"><span class="tp-pv">' + I.anteprima(t, 320, 200) + '</span><b>' + esc(t.nome) + '</b><small class="muted">' + U.data(t.creato) + '</small><button class="btn sm" data-del="' + t.id + '">Elimina</button></div>').join('') + '</div>' : '<p class="muted vuoto">Non hai ancora salvato template. Seleziona più oggetti in una lavagna e scegli "Salva come template".</p>';
+      if (cur === 'miei') h += miei.length ? '<div class="tp-griglia">' + miei.filter((t) => !q.trim() || I.normalizza(t.nome).includes(I.normalizza(q.trim()))).map((t) => '<div class="tp-sch tp-mio" data-mio="' + esc(t.id) + '" role="button" tabindex="0"><span class="tp-pv">' + I.anteprima(t, 320, 200) + '</span><b>' + esc(t.nome) + '</b><small class="muted">' + esc(U.data(t.creato)) + '</small><button class="btn sm" data-del="' + esc(t.id) + '">Elimina</button></div>').join('') + '</div>' : '<p class="muted vuoto">Non hai ancora salvato template. Seleziona più oggetti in una lavagna e scegli "Salva come template".</p>';
       else { const l = filtra(); h += '<h3 class="h3">' + esc(cur === 'tutti' ? 'Tutti i template' : cur === 'recenti' ? 'Recenti' : (I.CATEGORIE.find((c) => c.id === cur) || {}).nome) + '</h3>' + (l.length ? '<div class="tp-griglia">' + l.map(scheda).join('') + '</div>' : '<p class="muted vuoto">Nessun template trovato.</p>'); }
       main.innerHTML = h;
     };
@@ -50,12 +50,13 @@
     const apriDet = (f, v, mio) => { det = { fam: f, v: v || f.varianti[0].id, mio: !!mio }; disegna(); };
     w.el.addEventListener('click', (e) => {
       const c = e.target.closest('[data-cat]'), s = e.target.closest('[data-fam]'), v = e.target.closest('[data-v]'), m = e.target.closest('[data-mio]'), d = e.target.closest('[data-del]');
-      if (d) { e.stopPropagation(); UI.conferma('Elimina template', 'Il template verrà eliminato per sempre.', 'Elimina', true).then(async (si) => { if (si) { await eliminaMio(d.dataset.del); const i = miei.findIndex((x) => x.id === d.dataset.del); if (i >= 0) miei.splice(i, 1); disegna(); } }); return; }
+      /* niente conferma: l'eliminazione si annulla dall'avviso (S30) */
+      if (d) { e.stopPropagation(); const i = miei.findIndex((x) => x.id === d.dataset.del), t = miei[i]; if (!t) return; eliminaMio(t.id).then(() => { miei.splice(miei.indexOf(t), 1); disegna(); UI.toast('Template "' + t.nome + '" eliminato', '', { testo: 'Annulla', fai: () => I.salvaMioTemplate(t).then(() => { if (!miei.includes(t)) miei.splice(Math.min(i, miei.length), 0, t); if (w.el.isConnected) disegna(); }).catch(UI.errore) }); }).catch(UI.errore); return; }
       if (c) { cur = c.dataset.cat; det = null; disegna(); } else if (s) apriDet(I.TEMPLATE.find((f) => f.id === s.dataset.fam)); else if (m) { const t = miei.find((x) => x.id === m.dataset.mio); if (t) apriDet({ id: t.id, nome: t.nome, oggetti: t.oggetti, connettori: t.connettori, varianti: [] }, null, true); }
       else if (v) { det.v = v.dataset.v; const t = main.querySelector('[name=t]'); if (t) titolo = t.value; disegna(); } else if (e.target.closest('[data-indietro]')) { det = null; disegna(); } else if (e.target.closest('[data-conferma]')) conferma();
     });
     w.el.addEventListener('dblclick', (e) => { const v = e.target.closest('[data-v]'); if (v && det) { det.v = v.dataset.v; conferma(); } });
-    w.el.addEventListener('input', (e) => { if (e.target.name === 'q') { q = e.target.value; const pos = e.target.selectionStart; if (!det) { disegna(); const n = main.querySelector('[name=q]'); n.focus(); n.setSelectionRange(pos, pos); } } if (e.target.name === 't') titolo = e.target.value; });
+    w.el.addEventListener('input', (e) => { if (e.target.name === 'q') { q = e.target.value; const pos = e.target.selectionStart; /* scrivere nella ricerca dal dettaglio riporta all'elenco */ if (det) { det = null; if (cur === 'miei' || cur === 'recenti') cur = 'tutti'; } disegna(); const n = main.querySelector('[name=q]'); n.focus(); n.setSelectionRange(pos, pos); } if (e.target.name === 't') titolo = e.target.value; });
     w.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.name === 't' && det) conferma(); });
     disegna();
   });
