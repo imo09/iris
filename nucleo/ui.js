@@ -152,7 +152,8 @@
     const w = UI.modale('<h2>' + esc(titolo) + '</h2><label class="campo"><span>' + esc(etichetta || 'Nome') + '</span><input value="' + esc(valore || '') + '" autofocus></label><div class="azioni"><button class="btn" data-x>Annulla</button><button class="btn pri" data-si>Salva</button></div>', { chiusa: () => ok(null), classe: 'stretta' });
     const i = w.el.querySelector('input'); setTimeout(() => i.select(), 40);
     const fatto = () => { ok(i.value); w.chiudi(true); };
-    w.el.querySelector('[data-si]').onclick = fatto; i.onkeydown = (e) => { if (e.key === 'Enter') fatto(); };
+    /* Invio conferma: senza fermarlo arriverebbe anche al pulsante che riprende il fuoco alla chiusura, che riaprirebbe la finestra */
+    w.el.querySelector('[data-si]').onclick = fatto; i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); fatto(); } };
   });
 
   /* menu a comparsa ancorato a un elemento; voci: {testo, ico, fai, pericolo, punto} oppure '-' (punto: un segno accanto alla voce, per un promemoria) */

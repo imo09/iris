@@ -590,7 +590,7 @@
         const altri = elenco.filter((x) => !x.questa).length; riassunto('dispositivi', altri ? (altri + 1) + ' dispositivi' : 'solo questo'); w.el.querySelector('[data-c=altri]').disabled = !altri;
       };
       Shell.suSessioni = dispositivi; modulo(resto); dispositivi();
-      if (apri) setTimeout(() => { const d = w.el.querySelector('[data-s="' + apri + '"]'), c = d && d.querySelector('input:not([hidden]), button'); if (d) d.scrollIntoView({ block: 'nearest' }); if (c) c.focus(); }, 60);
+      if (apri) setTimeout(() => { const d = w.el.querySelector('[data-s="' + apri + '"]'), c = d && (d.querySelector('.sez-c input:not([hidden])') || d.querySelector('summary')); if (d) d.scrollIntoView({ block: 'nearest' }); if (c) c.focus(); }, 60);
       w.el.onclick = async (e) => {
         const ses = e.target.closest('[data-ses]'), b = e.target.closest('[data-c]');
         try {

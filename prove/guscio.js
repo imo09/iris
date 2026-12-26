@@ -149,6 +149,12 @@ const controlla = (opz) => {
     const t = await s.locator('#toasts .toast').allInnerTexts(); uguali(t.length, 3, 'avvisi a schermo'); vero(/Con azione/.test(t[0]) && /Notizia 5/.test(t[2]), 'restano l\'azione e le notizie più recenti: ' + t.join('|'));
     await s.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((x) => x.remove()));
   });
+  await prova('finestra di richiesta: Invio nel campo conferma e chiude, senza riaprirla dal pulsante che riprende il fuoco', async () => {
+    await s.evaluate(() => { window.__volte = 0; window.__valori = []; const b = document.createElement('button'); b.id = 'prova-chiedi'; b.textContent = 'Chiedi'; b.onclick = () => { window.__volte++; N.UI.chiedi('Nome della vista', 'Prima').then((v) => window.__valori.push(v)); }; document.querySelector('.home').prepend(b); });
+    await s.locator('#prova-chiedi').click(); await s.waitForSelector('.modale input'); await s.fill('.modale input', 'Seconda'); await s.locator('.modale input').press('Enter'); await s.waitForTimeout(400);
+    uguali(await s.evaluate(() => window.__volte + ' volte, valori ' + window.__valori.join()), '1 volte, valori Seconda', 'una sola finestra, con il valore scritto'); uguali(await s.locator('.modale').count(), 0, 'finestra chiusa'); uguali(await s.evaluate(() => document.activeElement.id), 'prova-chiedi', 'il fuoco torna dov\'era');
+    await s.evaluate(() => document.getElementById('prova-chiedi').remove());
+  });
   await prova('rubrica: eliminare non chiede conferma e si annulla dall\'avviso', async () => {
     await s.evaluate(() => N.Shell.rubrica()); await s.waitForSelector('.modale #rlist .prow'); const prima = await s.locator('#rlist .prow').count(), nome = await s.locator('#rlist .prow b').first().innerText();
     await s.locator('#rlist [data-del]').first().click(); await attendi(async () => (await s.locator('#rlist .prow').count()) === prima - 1, 'contatto tolto'); uguali(await s.locator('.mfondo').count(), 1, 'nessuna finestra di conferma');
@@ -366,6 +372,101 @@ const controlla = (opz) => {
     uguali(await p.evaluate((u) => N.D._tab('sessioni').then((s) => Object.values(s).filter((x) => x.utente === u).length), io), 0, 'la sessione di chi c\'era è chiusa'); await p.close();
   });
   await ca.close();
+
+  console.log('Adattatore del server (con un server finto, dentro il browser di prova)');
+  /* un server finto, quanto basta al contratto dell'accesso: risponde alle chiamate del nucleo senza rete e ricorda che cosa ha ricevuto.
+     Le prove con il server vero stanno in prove/nuvola.js */
+  const API = 'http://localhost:8787', ALTROVE = 'http://localhost:8123/altra-app';
+  const finto = () => {
+    const S = { conti: {}, sessioni: {}, passi: {}, chiamate: [], n: 0, blocco: false, recente: false };
+    const err = (codice, messaggio, extra) => ({ errore: Object.assign({ codice, messaggio }, extra || {}) }), ora = () => new Date().toISOString();
+    const profilo = (c) => ({ id: c.id, email: c.email, nome: c.nome, avatar: null, preferenze: { tema: 'sistema' }, creato: '2026-12-01T10:00:00.000Z', haPassword: !!c.chiave });
+    const conto = (email, nome) => Object.values(S.conti).find((c) => c.email === email) || (S.conti['u' + (++S.n)] = { id: 'u' + S.n, email, nome: nome || '', chiave: null });
+    const apriS = (c, app, resta, etichetta) => { const token = 'gettone' + (++S.n) + crypto.randomBytes(20).toString('hex'); S.sessioni[token] = { id: 's' + S.n, utente: c.id, app: app || '', etichetta: etichetta || 'Chrome su Linux', creata: ora(), ultimoUso: ora(), persistente: resta !== false }; return { token, profilo: profilo(c), haPassword: !!c.chiave }; };
+    const devo = (x) => { if (!x.io) throw err('accesso', 'Accesso richiesto'); return x.io; };
+    const F = {
+      'accesso.inviaCodice': () => ({ inviato: true, richiesta: 'richiesta-di-prova', mittente: 'noreply@nautargo.com', durataMin: 10, attesaSec: 60 }),
+      'accesso.verificaCodice': (x, email, codice, richiesta, resta) => (codice === '123456' && richiesta === 'richiesta-di-prova' ? apriS(conto(email), x.app, resta) : err('codice', 'Codice errato: restano 4 tentativi')),
+      'accesso.entra': (x, email, chiave, resta) => { const c = Object.values(S.conti).find((y) => y.email === email); if (S.blocco) return err('attesa', 'Troppi tentativi: riprova più tardi', { attesa: 897 }); return c && c.chiave && c.chiave === chiave ? apriS(c, x.app, resta) : err('credenziali', 'Email o password non corretti'); },
+      'accesso.impostaPassword': (x, chiave, attuale) => { const c = devo(x); if (!/^[0-9a-f]{64}$/.test(chiave)) return err('password', 'Password non valida'); if (c.chiave && !S.recente && attuale !== c.chiave) return err('credenziali', attuale ? 'La password attuale non è corretta' : 'Scrivi la password attuale'); c.chiave = chiave; Object.keys(S.sessioni).forEach((t) => { if (S.sessioni[t].utente === c.id && t !== x.token) delete S.sessioni[t]; }); return { ok: true }; },
+      'accesso.utente': (x) => (x.io ? profilo(x.io) : null),
+      'accesso.esci': (x) => { delete S.sessioni[x.token]; return null; },
+      'accesso.sessioni': (x) => { const c = devo(x); return Object.keys(S.sessioni).filter((t) => S.sessioni[t].utente === c.id).map((t) => Object.assign({}, S.sessioni[t], { utente: undefined, questa: t === x.token })).sort((a, b) => (b.questa ? 1 : 0) - (a.questa ? 1 : 0)); },
+      'accesso.chiudiSessione': (x, id) => { const c = devo(x); Object.keys(S.sessioni).forEach((t) => { if (S.sessioni[t].id === id && S.sessioni[t].utente === c.id) delete S.sessioni[t]; }); return { ok: true }; },
+      'accesso.esciAltri': (x) => { const c = devo(x); let chiuse = 0; Object.keys(S.sessioni).forEach((t) => { if (S.sessioni[t].utente === c.id && t !== x.token) { delete S.sessioni[t]; chiuse++; } }); return { chiuse }; },
+      'accesso.lasciapassare': (x, app) => { const c = devo(x); if (!['iris', 'zeno'].includes(app)) return err('app', 'App sconosciuta'); return { gettone: S.passo(c.email, app, x.ses.persistente) }; },
+      'accesso.usaLasciapassare': (x, g) => { const p = S.passi[g]; delete S.passi[g]; return p && p.app === x.app ? apriS(S.conti[p.utente], x.app, p.persistente) : err('accesso', 'Accesso richiesto'); },
+      'profilo.leggi': (x) => { const c = devo(x); return { [c.id]: { id: c.id, nome: c.nome || c.email, email: c.email, avatar: null } }; },
+      'profilo.salva': (x, dati) => { const c = devo(x); if (dati && dati.nome != null) c.nome = String(dati.nome); return profilo(c); },
+      'documenti.elenca': (x) => { devo(x); return []; }
+    };
+    S.conto = conto; S.apri = apriS; S.di = (c) => Object.keys(S.sessioni).filter((t) => S.sessioni[t].utente === c.id);
+    S.passo = (email, app, persistente) => { const g = crypto.randomBytes(24).toString('hex'); S.passi[g] = { utente: conto(email).id, app, persistente: persistente !== false }; return g; };
+    S.ultima = (nome) => S.chiamate.filter((c) => c.f === nome).pop();
+    S.rotta = async (r) => {
+      const q = r.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, authorization', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+      if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      if (q.method() !== 'POST') return r.fulfill({ status: 200, headers: cors, contentType: 'text/plain', body: 'ok' });
+      const c = JSON.parse(q.postData() || '{}'), aut = (await q.allHeaders()).authorization || '', token = aut.indexOf('Bearer ') === 0 ? aut.slice(7) : null, ses = token ? S.sessioni[token] : null;
+      S.chiamate.push({ f: c.f, a: c.a, app: c.app, aut: !!aut, token }); let out;
+      try { out = F[c.f] ? F[c.f]({ app: c.app, token, ses, io: ses ? S.conti[ses.utente] : null }, ...(c.a || [])) : err('server', 'Funzione non prevista dal server finto: ' + c.f); } catch (e) { out = e && e.errore ? e : err('server', String(e && e.message)); }
+      return r.fulfill({ status: out && out.errore ? (out.errore.codice === 'accesso' ? 401 : 400) : 200, headers: cors, contentType: 'application/json', body: JSON.stringify(out && out.errore ? out : { r: out === undefined ? null : out }) });
+    };
+    return S;
+  };
+  const S = finto(), muti = [], BRUNO = 'bruno@esempio.it', CARLA = 'carla@esempio.it', CHIAVE = (e, p) => crypto.pbkdf2Sync(p, 'nucleo-nautargo:' + e, 600000, 32, 'sha256').toString('hex');
+  const conServer = async () => { const c = await nuovo(); await c.addInitScript(([api, k, u]) => { try { localStorage.setItem('np:api', api); localStorage.setItem('np:app:' + k, u); } catch (e) { /* */ } }, [API, ALTRA, ALTROVE]); await c.route(API + '/**', S.rotta); await c.route('**/altra-app/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>altra app</title>' })); return c; };
+  const gettone = (p) => p.evaluate(() => [localStorage.getItem('np:token') ? 'dispositivo' : '', sessionStorage.getItem('np:token') ? 'scheda' : ''].join(''));
+  const cn = await conServer(); let w = await apri(cn, { errori: muti });
+  await prova('con il server: codice, proposta e "Imposta una password"; al server arrivano un booleano per "Resta collegato" e la sola chiave derivata', async () => {
+    await w.waitForSelector('.acard'); uguali(await w.evaluate(() => N.D.modo), 'nuvola', 'modo'); uguali(await w.locator('.prova').count(), 0, 'nessun pulsante di prova'); vero(/accesso sicuro con codice via email o con password/.test(await w.locator('.piede').innerText()), 'piede');
+    await w.fill('[name=email]', BRUNO); await w.getByRole('button', { name: 'Ricevi il codice' }).click(); await w.fill('[name=c]', '123456'); await w.waitForSelector('.modale input'); await w.fill('.modale input', 'Bruno'); await w.getByRole('button', { name: 'Salva' }).click(); await w.waitForSelector('.home #pwinv');
+    const c = S.ultima('accesso.verificaCodice'); uguali(JSON.stringify(c.a) + ' aut ' + c.aut + ' app ' + c.app, JSON.stringify([BRUNO, '123456', 'richiesta-di-prova', true]) + ' aut false app ' + APP.id, 'chiamata di verifica'); uguali(await gettone(w), 'dispositivo', 'sessione sul dispositivo');
+    uguali(await w.evaluate(() => N.Shell.nome(N.Shell.utente.id)), 'Bruno', 'il nome vale subito tra le persone'); uguali(await w.locator('.me.punto').count(), 1, 'promemoria');
+    await w.locator('#pwinv [data-c=pw-imposta]').click(); await w.fill('.modale [name=nuova]', PW); await w.fill('.modale [name=conferma]', PW); await w.locator('.modale [data-ok]').click(); await avviso(w, 'Password impostata');
+    uguali(JSON.stringify(S.ultima('accesso.impostaPassword').a), JSON.stringify([CHIAVE(BRUNO, PW), null]), 'al server la chiave, senza quella attuale'); vero(!JSON.stringify(S.chiamate).includes(PW), 'la password non lascia il browser');
+    await w.reload(); await w.waitForSelector('.home'); uguali(await w.locator('.me.punto').count() + await w.locator('#pwinv').count(), 0, 'dopo il ricaricamento il server dice che la password c\'è');
+  });
+  await prova('con il server: password, errori e blocco; "Resta collegato" spento tiene la sessione nella scheda e la passa alle altre; sessione chiusa dal server', async () => {
+    await w.locator('.me').click(); await w.locator('.pop .menu button', { hasText: /^Esci$/ }).click(); await w.waitForSelector('.acard'); uguali(await gettone(w), '', 'gettone tolto'); uguali(S.di(S.conto(BRUNO)).length, 0, 'sessione chiusa sul server');
+    await conPassword(w, BRUNO, 'non è questa'); await risposta(w); uguali(await w.locator('.aerr').innerText(), 'Email o password non corretti', 'errore unico'); uguali(S.ultima('accesso.entra').aut, false, 'accesso senza una sessione vecchia');
+    S.blocco = true; await conPassword(w, BRUNO, PW); await risposta(w); uguali(await w.locator('.aerr').innerText(), 'Troppi tentativi: la password resta bloccata per 15 minuti. Intanto puoi entrare con un codice via email.', 'blocco con il tempo che resta'); S.blocco = false;
+    await w.getByLabel('Resta collegato').uncheck(); await conPassword(w, BRUNO, PW); await w.waitForSelector('.home'); uguali(JSON.stringify(S.ultima('accesso.entra').a), JSON.stringify([BRUNO, CHIAVE(BRUNO, PW), false]), 'chiamata di accesso'); uguali(await gettone(w), 'scheda', 'sessione breve: solo nella scheda');
+    const p2 = await apri(cn, { errori: muti }); await p2.waitForSelector('.home'); uguali(await gettone(p2), 'scheda', 'la scheda nuova la riceve'); uguali(await p2.evaluate(() => sessionStorage.getItem('np:token')), await w.evaluate(() => sessionStorage.getItem('np:token')), 'è la stessa sessione'); uguali(S.di(S.conto(BRUNO)).length, 1, 'una sola sessione sul server'); await p2.close();
+    /* il server chiude la sessione (scaduta, o chiusa da un altro dispositivo): alla prima chiamata l'app torna all'accesso e lo dice */
+    S.di(S.conto(BRUNO)).forEach((t) => { delete S.sessioni[t]; }); await w.evaluate(() => N.D.documenti.elenca(N.Shell.cfg.app).catch(() => { /* */ })); await avviso(w, 'Sessione scaduta: entra di nuovo'); await w.waitForSelector('.acard'); uguali(await gettone(w), '', 'gettone tolto');
+  });
+  await prova('con il server: dispositivi collegati dall\'elenco del server (anche senza app o sconosciuti), "Scollega" ed "Esci dagli altri"; password dal Profilo', async () => {
+    await w.getByLabel('Resta collegato').check(); await conPassword(w, BRUNO, PW); await w.waitForSelector('.home'); const c = S.conto(BRUNO);
+    S.apri(c, '', true, 'Dispositivo sconosciuto'); S.apri(c, ALTRA, false, 'Safari su iPhone'); Object.values(S.sessioni).forEach((x, i) => { x.ultimoUso = new Date(Date.now() - i * 3 * 3600000).toISOString(); });
+    await profilo(w, 'dispositivi'); await attendi(async () => (await w.locator('#disp .prow').count()) === 3, 'tre dispositivi'); const righe = (await w.locator('#disp .prow').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
+    uguali(righe.join(' | '), 'Chrome su Linux ' + APP.id + ' - ultimo uso adesso questo dispositivo | Dispositivo sconosciuto ultimo uso 3 h fa Scollega | Safari su iPhone ' + ALTRA + ' - ultimo uso 6 h fa - fino alla chiusura del browser Scollega', 'elenco');
+    const id = Object.values(S.sessioni).find((x) => x.etichetta === 'Safari su iPhone').id; await w.getByRole('button', { name: 'Scollega Safari su iPhone' }).click(); await avviso(w, 'Scollegato: Safari su iPhone'); uguali(JSON.stringify(S.ultima('accesso.chiudiSessione').a), JSON.stringify([id]), 'sessione chiusa per identificativo');
+    await attendi(async () => (await w.locator('#disp .prow').count()) === 2, 'uno in meno'); await w.locator('.modale [data-c=altri]').click(); await w.locator('.modale [data-si]').click(); await avviso(w, '1 dispositivo scollegato'); await attendi(async () => (await w.locator('#disp .prow').count()) === 1, 'resta solo questo'); uguali(S.di(c).length, 1, 'sul server resta una sessione');
+    /* password: il server chiede quella attuale e dice che cosa non va; dopo il cambio, con quella vecchia non si entra */
+    await w.locator('.sezione[data-s=password] > summary > span').click(); await w.fill('.modale [name=attuale]', 'non è questa'); await w.fill('.modale [name=nuova]', PW2); await w.fill('.modale [name=conferma]', PW2); await w.locator('.modale [data-ok]').click(); await w.locator('.modale .aerr').waitFor(); uguali(await w.locator('.modale .aerr').innerText(), 'La password attuale non è corretta', 'messaggio del server');
+    await w.fill('.modale [name=attuale]', PW); await w.locator('.modale [data-ok]').click(); await avviso(w, 'Password cambiata'); uguali(JSON.stringify(S.ultima('accesso.impostaPassword').a), JSON.stringify([CHIAVE(BRUNO, PW2), CHIAVE(BRUNO, PW)]), 'chiave nuova e chiave attuale'); await chiudi(w);
+  });
+  await prova('con il server: il selettore chiede il lasciapassare per l\'app di arrivo e apre il suo indirizzo con il gettone', async () => {
+    await w.locator('#selapp a', { hasText: ALTRA }).click(); await w.waitForURL(/altra-app\/#\/passa\/[0-9a-f]{48}$/); const c = S.ultima('accesso.lasciapassare'); uguali(JSON.stringify(c.a) + ' aut ' + c.aut, JSON.stringify([ALTRA]) + ' aut true', 'chiamata');
+    vero(w.url().indexOf(ALTROVE + '/#/passa/' + Object.keys(S.passi)[0]) === 0, 'indirizzo dell\'altra app con il gettone: ' + w.url()); await w.close();
+  });
+  await prova('con il server: arrivo con il lasciapassare, senza la sessione di prima nella chiamata; stessa persona, altra persona con conferma, gettone rifiutato', async () => {
+    const bruno = S.conto(BRUNO), carla = S.conto(CARLA, 'Carla'), c2 = await conServer(), tok = (p) => p.evaluate(() => sessionStorage.getItem('np:token') || localStorage.getItem('np:token')), vai = (p, g) => p.evaluate((x) => { location.hash = '#/passa/' + x; }, g);
+    /* nessuna sessione: si entra come la persona del gettone, per la durata della sessione di partenza */
+    const p = await A.pagina(c2, muti); await p.goto(A.URL + '#/passa/' + S.passo(BRUNO, APP.id, false)); await p.waitForSelector('.home'); uguali(await p.evaluate(() => location.hash + ' ' + N.Shell.utente.email), '#/ ' + BRUNO, 'dentro, con l\'indirizzo pulito');
+    let c = S.ultima('accesso.usaLasciapassare'); uguali('aut ' + c.aut + ' app ' + c.app, 'aut false app ' + APP.id, 'chiamata senza sessione, con l\'app di arrivo'); uguali(await gettone(p), 'scheda', 'breve come la sessione di partenza'); const t1 = await tok(p);
+    /* stessa persona già dentro: resta la sessione che c'è e quella appena aperta dal server si chiude */
+    await vai(p, S.passo(BRUNO, APP.id, true)); await attendi(() => p.evaluate(() => location.hash === '#/'), 'gettone tolto'); await attendi(async () => S.chiamate[S.chiamate.length - 1].f === 'accesso.esci', 'sessione nuova chiusa'); uguali(await tok(p), t1, 'stessa sessione di prima'); uguali(S.ultima('accesso.usaLasciapassare').aut, false, 'chiamata senza la sessione di prima'); vero(S.di(bruno).includes(t1) && S.di(bruno).length === 2, 'sul server non resta una sessione in più: ' + S.di(bruno).length);
+    /* gettone rifiutato: la sessione valida non cade */
+    await vai(p, 'f'.repeat(48)); await attendi(async () => S.ultima('accesso.usaLasciapassare').a[0] === 'f'.repeat(48), 'gettone provato'); await p.waitForTimeout(300); uguali(await tok(p), t1, 'sessione ancora lì'); uguali(await p.locator('.home').count() + ':' + await p.locator('#toasts .toast').count(), '1:0', 'nessuna uscita e nessun avviso');
+    /* altra persona: si chiede conferma; senza, resta chi c'era e la sessione aperta dal server si chiude */
+    await vai(p, S.passo(CARLA, APP.id, true)); await p.waitForSelector('.modale [data-si]'); const t = (await p.locator('.modale').innerText()).replace(/\s+/g, ' '); vero(t.includes('Sei collegato come Bruno (' + BRUNO + ')') && t.includes('è di Carla (' + CARLA + ')') && /Entra come Carla/.test(t), 'domanda: ' + t);
+    await p.locator('.modale [data-x]', { hasText: 'Annulla' }).click(); await attendi(async () => S.di(carla).length === 0, 'sessione di Carla chiusa'); uguali(await tok(p), t1, 'resta Bruno'); uguali(await p.evaluate(() => N.Shell.utente.email), BRUNO, 'utente');
+    await vai(p, S.passo(CARLA, APP.id, true)); await p.locator('.modale [data-si]').click(); await attendi(() => p.evaluate((e) => N.Shell.utente && N.Shell.utente.email === e, CARLA), 'entra Carla'); await p.waitForSelector('.home'); uguali(await gettone(p), 'dispositivo', 'persistente come la sessione di partenza');
+    vero(!S.di(bruno).includes(t1) && S.di(carla).length === 1 && S.di(carla)[0] === await tok(p), 'chiusa la sessione di Bruno, aperta quella di Carla'); await c2.close();
+  });
+  await prova('con il server: nessun errore inatteso in console', async () => { const veri = muti.filter((e) => !/Failed to load resource/.test(e)); vero(!veri.length, veri.slice(0, 5).join('\n')); await cn.close(); });
 
   console.log('Schermate del guscio: larghezze, contrasti, nome dello studio');
   /* il giro delle schermate; a ogni tappa i controlli fatti dentro la pagina */
