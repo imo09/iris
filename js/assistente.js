@@ -5,11 +5,12 @@
 (function (N) {
   'use strict';
   const I = N.I, U = N.U, UI = N.UI, esc = U.esc, C = I.COLORI, TN = I.TINTE, Zn = I.zeno;
-  const LETTI = ['postit', 'forma', 'testo', 'cornice', 'link', 'allegato', 'scala'], SCRIVIBILI = ['postit', 'forma', 'testo', 'cornice'], MAX = 300, FORME = { rettangolo: 'rett', arrotondato: 'arrotondato', rombo: 'rombo', ellisse: 'ellisse' };
+  const LETTI = ['postit', 'forma', 'testo', 'cornice', 'link', 'scala'], SCRIVIBILI = ['postit', 'forma', 'testo', 'cornice'], MAX = 300, FORME = { rettangolo: 'rett', arrotondato: 'arrotondato', rombo: 'rombo', ellisse: 'ellisse' };
   const POST = { giallo: C.giallo, arancio: C.arancio, rosa: C.rosa, viola: C.lavanda, blu: C.azzurro, verde: C.verde, grigio: C.grigio }, TINTA = { giallo: TN.sabbia, arancio: TN.sabbia, rosa: TN.rosa, viola: TN.lavanda, blu: TN.azzurro, verde: TN.verde, grigio: TN.grigio };
   const NOMI = { ottone: 'arancio', corallo: 'rosa', lavanda: 'viola', azzurro: 'blu', lime: 'verde', bianco: 'grigio', sabbia: 'giallo' };
   const nomeColore = (o) => { const t = o.tipo === 'cornice' ? TN : C, k = Object.keys(t).find((x) => t[x].toLowerCase() === String(o.colore).toLowerCase()); return k ? NOMI[k] || k : ''; };
   const tinta = (tipo, nome) => (tipo === 'cornice' ? TINTA[nome] : tipo === 'forma' && nome === 'grigio' ? C.bianco : POST[nome]);
+  const valida = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)) && new Date(d + 'T12:00:00Z').toISOString().slice(0, 10) === d;
   const lista = (v, n) => (Array.isArray(v) ? v.slice(0, n || MAX) : []), testo = (v, n) => (typeof v === 'string' ? v.replace(/\r/g, '').trim().slice(0, n) : ''), quanti = (n, uno, tanti) => (n === 1 ? '1 ' + uno : n + ' ' + tanti);
 
   /* ---------- disposizioni: ricevono nodi { id, w, h } e archi [da, a], restituiscono Map id -> { x, y } a partire da 0, 0 ---------- */
@@ -74,13 +75,15 @@
     let m = null; xs.forEach((x) => ys.forEach((y) => { const d = Math.hypot(x + w / 2 - cx, (y + h / 2 - cy) * 1.2); if ((!m || d < m.d) && !ostacoli.some((o) => tocca({ x, y, w, h }, o, MARG - 1))) m = { x, y, d }; }));
     if (m) return m; const s = scatola(ostacoli); return { x: s.x + s.w + MARG * 2, y: s.y };
   }
-  /* veri: Map id breve -> id vero (quelli mandati a Claude); centro: dove sta guardando la persona */
-  I.pianoAssistente = function (M, r, veri, centro, io) {
+  /* veri: Map id breve -> id vero (quelli mandati a Claude); centro: dove sta guardando la persona; mandati: Map id vero -> { testo, colore }
+     com'erano alla richiesta. Ciò che nel frattempo qualcuno ha riscritto non si sovrascrive e non si elimina */
+  I.pianoAssistente = function (M, r, veri, centro, io, mandati) {
+    const altrui = (o, c) => { const m = mandati && mandati.get(o.id); return !!m && (c === 'testo' ? String(I.testoDi(o)) !== m.testo : o.colore !== m.colore); };
     const tutti = M.oggetti.tutti().filter((o) => o.tipo !== 'ancora'), ora = new Map(tutti.map((o) => [o.id, Object.assign({}, o)])), nuovi = new Map(), id = (k) => (typeof k !== 'string' ? null : nuovi.has(k) ? nuovi.get(k).id : veri.has(k) && ora.has(veri.get(k)) ? veri.get(k) : null);
-    const crea = [], patch = new Map(), via = new Set(), note = { legati: 0, bloccati: 0 }, come = r.disposizione, cambia = (k, p) => { patch.set(k, Object.assign(patch.get(k) || {}, p)); Object.assign(ora.get(k), p); };
+    const crea = [], patch = new Map(), via = new Set(), note = { legati: 0, bloccati: 0, altrui: 0, pieni: 0, ordine: 0 }, come = r.disposizione, cambia = (k, p) => { patch.set(k, Object.assign(patch.get(k) || {}, p)); Object.assign(ora.get(k), p); };
     /* si tocca solo ciò che esiste ancora, non è bloccato e non è legato a zeno (là il testo e l'eliminazione seguono altre regole) */
     const libero = (k, legami) => { const v = veri.get(k), o = v && ora.get(v); if (!o || via.has(v)) return null; if (o.bloccato) { note.bloccati++; return null; } if (legami && o.zeno && o.zeno.legame) { note.legati++; return null; } return o; };
-    lista(r.elimina).forEach((k) => { const o = libero(k, true); if (o) via.add(o.id); }); via.forEach((k) => ora.delete(k));
+    lista(r.elimina).forEach((k) => { const o = libero(k, true); if (o && altrui(o, 'testo')) note.altrui++; else if (o) via.add(o.id); }); via.forEach((k) => ora.delete(k));
     lista(r.nuovi).forEach((x) => {
       if (!x || typeof x.id !== 'string' || nuovi.has(x.id) || veri.has(x.id)) return; const tipo = x.tipo === 'riquadro' ? 'cornice' : ['postit', 'forma', 'testo'].includes(x.tipo) ? x.tipo : null, t = testo(x.testo, tipo === 'cornice' ? 200 : 2000); if (!tipo || !t) return;
       const o = Object.assign({ id: U.uid(), tipo, x: 0, y: 0, testo: t }, tipo === 'cornice' ? { w: 160, h: 120, colore: TINTA[x.colore] || TN.grigio } : taglia(tipo, t, x.forma)); if (tipo === 'forma') Object.assign(o, { forma: FORME[x.forma] || 'rett', colore: tinta(tipo, x.colore) || C.bianco }); if (tipo === 'postit') Object.assign(o, { colore: POST[x.colore] || C.giallo, autore: io }); if (tipo === 'testo') o.dim = 18;
@@ -91,9 +94,9 @@
     const entra = new Map(), sposta = new Set(), riquadro = (k) => { const f = k && id(k); return f && ora.get(f).tipo === 'cornice' ? f : ''; }, mette = (f, o) => { if (!entra.has(f)) entra.set(f, []); entra.get(f).push(o); };
     lista(r.nuovi).forEach((x) => { const o = x && nuovi.get(x.id); if (!o || o.tipo === 'cornice' || o.messo) return; o.messo = true; const f = riquadro(x.dentro); if (f) { mette(f, o); o.in = f; } });
     lista(r.modifiche).forEach((x) => {
-      if (!x) return; const base = libero(x.id); if (!base || patch.has(base.id)) return; const p = {}, t = testo(x.testo, 20000);
-      if (t && SCRIVIBILI.includes(base.tipo) && t !== String(base.testo || '').trim()) { if (base.zeno && base.zeno.legame) note.legati++; else p.testo = t; }
-      const c = ['postit', 'forma', 'cornice'].includes(base.tipo) && typeof x.colore === 'string' ? tinta(base.tipo, x.colore) : null; if (c && nomeColore(base) !== x.colore) p.colore = c;
+      if (!x) return; const base = libero(x.id); if (!base || patch.has(base.id)) return; const p = {}, t = testo(x.testo, 200001);
+      if (t && SCRIVIBILI.includes(base.tipo) && t !== String(base.testo || '').trim()) { if (base.zeno && base.zeno.legame) note.legati++; else if (altrui(base, 'testo')) note.altrui++; else if (t.length <= 200000) p.testo = t; }
+      const c = ['postit', 'forma', 'cornice'].includes(base.tipo) && typeof x.colore === 'string' ? tinta(base.tipo, x.colore) : null; if (c && nomeColore(base) !== x.colore && !altrui(base, 'colore')) p.colore = c;
       if (typeof x.dentro === 'string' && base.tipo !== 'cornice') { const f = riquadro(x.dentro); if ((f || !x.dentro) && f !== casa(base)) { sposta.add(base.id); ora.get(base.id).in = f; if (f) mette(f, ora.get(base.id)); } }
       if (Object.keys(p).length) cambia(base.id, p); else if (sposta.has(base.id)) patch.set(base.id, patch.get(base.id) || {});
     });
@@ -105,14 +108,21 @@
     /* 1) dentro i riquadri nuovi: una colonna se i riquadri sono colonne, un flusso se ci sono frecce, altrimenti una griglia; il riquadro prende la misura */
     crea.filter((o) => o.tipo === 'cornice').forEach((f) => { const l = entra.get(f.id) || []; if (!l.length) { f.w = 260; f.h = come === 'colonne' ? 420 : 200; return; } const ids = new Set(l.map((o) => o.id)), interni = coppie.some(([a, b]) => ids.has(a) && ids.has(b)), g = interni ? disponi(l, coppie, flusso ? come : 'dall_alto') : griglia(l, come === 'colonne' && l.length < 9 ? 1 : 0, 20); f.w = g.w + PAD * 2; f.h = g.h + PAD * 2; f.rel = g.p; });
     if (come === 'colonne') { const l = crea.filter((o) => o.tipo === 'cornice'), h = Math.max(0, ...l.map((o) => o.h)); l.forEach((o) => { o.h = h; }); }
-    /* 2) dentro i riquadri che c'erano già: sotto ciò che contengono, e se non basta il riquadro si allunga dal lato libero; se non ce n'è, gli oggetti restano accanto */
+    /* 2) dentro i riquadri che c'erano già: sotto ciò che contengono, e se non basta il riquadro cresce in basso o a destra, senza coprire i vicini
+       né uscire dal riquadro che lo contiene; se non può (o è bloccato) gli oggetti restano accanto */
     const accanto = [];
     entra.forEach((l, f) => {
       const c = ora.get(f); if (nuovo.has(f)) return; const sta = Array.from(ora.values()).filter((o) => !inMovimento(o) && o.id !== f && I.dentro(c, o)), base = sta.length ? scatola(sta) : null, largo = Math.max(c.w - PAD * 2, ...l.map((o) => o.w));
+      const vicini = Array.from(ora.values()).filter((o) => !inMovimento(o) && o.id !== f && !I.dentro(c, o) && !(o.tipo === 'cornice' && I.dentro(o, c))), attorno = Array.from(ora.values()).filter((o) => o.tipo === 'cornice' && o.id !== f && !nuovo.has(o.id) && I.dentro(o, c) && !I.dentro(c, o));
+      const cresce = (w, h) => { const q = { x: c.x, y: c.y, w, h }; return (w <= c.w && h <= c.h) || (!c.bloccato && !vicini.some((o) => tocca(q, o, 10)) && attorno.every((o) => I.dentro(o, q))); };
       const righe = [[]]; let x = 0; l.forEach((o) => { if (x && x + o.w > largo) { righe.push([]); x = 0; } righe[righe.length - 1].push(o); x += o.w + 20; }); let y = base ? base.y + base.h + 20 : c.y + PAD;
-      const alto = righe.reduce((t, q) => t + Math.max(...q.map((o) => o.h)) + 20, -20), fuori = Array.from(ora.values()).filter((o) => !inMovimento(o) && o.id !== f && !I.dentro(c, o) && !(o.tipo === 'cornice' && I.dentro(o, c))), h = Math.max(c.h, y + alto + PAD - c.y);
-      if (h > c.h && base && fuori.some((o) => tocca({ x: c.x, y: c.y, w: c.w, h }, o, 10))) { const g = griglia(l, Math.max(1, Math.ceil(l.length * 160 / Math.max(160, c.h - PAD * 2))), 20), w = c.w + g.w + 20; if (g.h <= c.h - PAD * 2 && !fuori.some((o) => tocca({ x: c.x, y: c.y, w, h: c.h }, o, 10))) { const x0 = c.x + c.w - PAD + 20; l.forEach((o) => { const q = g.p.get(o.id); muovi(o, x0 + q.x, c.y + PAD + q.y); }); return cambia(f, { w }); } return l.forEach((o) => { o.in = ''; accanto.push(c); }); }
-      righe.forEach((q) => { let k = c.x + PAD; q.forEach((o) => { muovi(o, k, y); k += o.w + 20; }); y += Math.max(...q.map((o) => o.h)) + 20; }); if (h > c.h || largo + PAD * 2 > c.w) cambia(f, { h: Math.round(h), w: Math.round(Math.max(c.w, largo + PAD * 2)) });
+      const alto = righe.reduce((t, q) => t + Math.max(...q.map((o) => o.h)) + 20, -20), h = Math.max(c.h, Math.round(y + alto + PAD - c.y)), w = Math.max(c.w, Math.round(largo + PAD * 2));
+      if (!cresce(w, h)) {
+        const g = griglia(l, Math.max(1, Math.ceil(l.length * 160 / Math.max(160, c.h - PAD * 2))), 20), da = base ? c.w - PAD + 20 : PAD, w2 = Math.max(c.w, Math.round(da + g.w + PAD));
+        if (g.h <= c.h - PAD * 2 && cresce(w2, c.h)) { l.forEach((o) => { const q = g.p.get(o.id); muovi(o, c.x + da + q.x, c.y + PAD + q.y); }); if (w2 > c.w) cambia(f, { w: w2 }); return; }
+        note.pieni++; return l.forEach((o) => { o.in = ''; accanto.push(c); });
+      }
+      righe.forEach((q) => { let k = c.x + PAD; q.forEach((o) => { muovi(o, k, y); k += o.w + 20; }); y += Math.max(...q.map((o) => o.h)) + 20; }); if (h > c.h || w > c.w) cambia(f, { h, w });
     });
     /* 3) il blocco nuovo: riquadri nuovi e oggetti sciolti, vicino a ciò a cui si collegano, o a ciò che si è spostato, o a dove si guarda */
     const sciolti = Array.from(ora.values()).filter((o) => inMovimento(o) && !o.in), sale = (k) => { const o = ora.get(k); return o.in && nuovo.has(o.in) ? o.in : k; };
@@ -124,8 +134,14 @@
       const rif = accanto.length ? scatola(accanto) : agganci.length ? scatola(agganci) : mossi.length ? scatola(mossi) : { x: centro.x, y: centro.y, w: 0, h: 0 }, q = posto(g.w, g.h + (nodi.some((n) => n.titolo) ? 34 : 0), rif, fermi), y0 = q.y + (nodi.some((n) => n.titolo) ? 34 : 0);
       sciolti.forEach((o) => { const v = g.p.get(o.id); muovi(o, q.x + v.x, y0 + v.y); if (o.rel) o.rel.forEach((z, k) => muovi(ora.get(k), o.x + PAD + z.x, o.y + PAD + z.y)); }); r.lati = g.lato;
     }
-    /* 4) riordino: gli oggetti si scambiano i posti che già occupano, letti da sinistra a destra e dall'alto in basso */
-    const ord = Array.from(new Set(lista(r.riordina).map((k) => { const o = veri.has(k) && ora.get(veri.get(k)); return o && !o.bloccato && o.tipo !== 'cornice' && !sposta.has(o.id) ? o : null; }).filter(Boolean))), posti = Zn.inOrdine(ord.map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }))); if (ord.length > 1) ord.forEach((o, i) => { if (o.x !== posti[i].x || o.y !== posti[i].y) muovi(o, posti[i].x, posti[i].y); });
+    /* 4) riordino: gli oggetti si scambiano i posti che già occupano, letti da sinistra a destra e dall'alto in basso. Se hanno misure diverse e
+       scambiandosi si coprirebbero, si mettono in griglia nella stessa zona; se non c'è spazio restano dove sono */
+    const ord = Array.from(new Set(lista(r.riordina).map((k) => { const o = veri.has(k) && ora.get(veri.get(k)); return o && !o.bloccato && o.tipo !== 'cornice' && !sposta.has(o.id) ? o : null; }).filter(Boolean))), posti = Zn.inOrdine(ord.map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }))); if (ord.length > 1) {
+      const mio = new Set(ord.map((o) => o.id)), altri = Array.from(ora.values()).filter((o) => !mio.has(o.id)), qui = (l) => ord.map((o, i) => ({ id: o.id, w: o.w, h: o.h, x: l[i].x, y: l[i].y }));
+      const coperti = (l) => l.reduce((n, a, i) => n + l.slice(i + 1).filter((b) => tocca(a, b, 0)).length + altri.filter((b) => tocca(a, b, 0) && (b.tipo !== 'cornice' || !I.dentro(b, a))).length, 0), prima = coperti(qui(ord)); let l = qui(posti);
+      if (coperti(l) > prima) { const s = scatola(ord), col = Math.max(1, posti.filter((q) => Math.abs(q.y - posti[0].y) < 40).length), g = griglia(ord, col, 20); l = qui(ord.map((o) => { const q = g.p.get(o.id); return { x: s.x + q.x, y: s.y + q.y }; })); if (coperti(l) > prima) { l = null; note.ordine = ord.length; } }
+      if (l) ord.forEach((o, i) => { if (o.x !== l[i].x || o.y !== l[i].y) muovi(o, l[i].x, l[i].y); });
+    }
     /* frecce: lati e forma secondo la disposizione */
     const centroDi = (k) => { const o = ora.get(k); return { x: o.x + o.w / 2, y: o.y + o.h / 2, o }; };
     const stile = I.ultimoStile(), conn = archi.map((e) => { const a = centroDi(e.da), b = centroDi(e.a), n = Object.assign({ id: U.uid(), da: e.da, a: e.a, daH: 'auto', aH: 'auto', testo: e.testo }, stile); if (come === 'mappa') return Object.assign(n, { tipo: 'curva', inizio: 'nessuna', fine: 'nessuna', daH: b.x > a.x ? 'r' : 'l', aH: b.x > a.x ? 'l' : 'r' }); if (!flusso) return n; Object.assign(n, { tipo: 'ortogonale' }); if (come === 'dall_alto') return Object.assign(n, b.o.y >= a.o.y + a.o.h ? { daH: 'b', aH: 't' } : { daH: 'r', aH: 'r' }); return Object.assign(n, b.o.x >= a.o.x + a.o.w ? { daH: 'r', aH: 'l' } : { daH: 'b', aH: 'b' }); });
@@ -147,23 +163,23 @@
     const vecchie = M.connettori.tutti().filter((e) => !via.has(e.da) && !via.has(e.a) && per.has(e.da) && per.has(e.a) && (tocca(per.get(e.da), v, 0) || tocca(per.get(e.a), v, 0)));
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + [v.x, v.y, v.w, v.h].map(f).join(' ') + '" role="img" aria-label="Anteprima della proposta"><defs><marker id="ass-fr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7D8C95"/></marker></defs>' + l.filter((o) => o.tipo === 'cornice').map(uno).join('') + vecchie.map((e) => linea(e, false)).join('') + p.conn.map((e) => linea(e, true)).join('') + l.filter((o) => o.tipo !== 'cornice').map(uno).join('') + '</svg>';
   }
-  const corto = (t) => { const s = String(t == null ? '' : t).replace(/\s+/g, ' ').trim(); return esc(s.length > 90 ? s.slice(0, 87) + '...' : s || 'Senza testo'); };
+  const corto = (t, k) => { const s = String(t == null ? '' : t).replace(/\s+/g, ' ').trim(), n = k || 90; return esc(s.length > n ? s.slice(0, n - 3) + '...' : s || 'Senza testo'); };
   function elenco(M, p) {
     const fr = p.crea.filter((o) => o.tipo !== 'cornice').length, ri = p.crea.length - fr, mossi = p.mod.filter((x) => 'x' in x.p || 'y' in x.p).length, colori = p.mod.filter((x) => x.p.colore).length, testi = p.mod.filter((x) => x.p.testo !== undefined);
     const somma = [fr && quanti(fr, 'oggetto nuovo', 'oggetti nuovi'), ri && quanti(ri, 'riquadro nuovo', 'riquadri nuovi'), p.conn.length && quanti(p.conn.length, 'collegamento', 'collegamenti'), mossi && quanti(mossi, 'oggetto spostato', 'oggetti spostati'), testi.length && quanti(testi.length, 'testo cambiato', 'testi cambiati'), colori && quanti(colori, 'colore cambiato', 'colori cambiati'), p.via.length && quanti(p.via.length, 'oggetto eliminato', 'oggetti eliminati')].filter(Boolean).join(', ');
-    const note = [p.note.legati && (p.note.legati === 1 ? 'Un oggetto collegato a zeno resta' : p.note.legati + ' oggetti collegati a zeno restano') + ' com\'è: si cambia da lì o a mano.', p.note.bloccati && (p.note.bloccati === 1 ? 'Un oggetto bloccato non si tocca.' : p.note.bloccati + ' oggetti bloccati non si toccano.')].filter(Boolean);
-    return '<p class="muted small ass-somma">' + somma + '</p>' + (testi.length ? '<h4>Testi cambiati</h4><ul class="ass-l">' + testi.map((x) => '<li><s>' + corto(x.prima.testo) + '</s><br>' + corto(x.p.testo) + '</li>').join('') + '</ul>' : '') + (p.via.length ? '<h4>Eliminati</h4><ul class="ass-l">' + p.via.map((k) => '<li class="via"><s>' + corto(I.testoDi(M.oggetti.leggi(k) || {})) + '</s></li>').join('') + '</ul>' : '') + note.map((t) => '<p class="muted small">' + t + '</p>').join('');
+    const note = [p.note.legati && (p.note.legati === 1 ? 'Un oggetto collegato a zeno resta' : p.note.legati + ' oggetti collegati a zeno restano') + ' com\'è: si cambia da lì o a mano.', p.note.bloccati && (p.note.bloccati === 1 ? 'Un oggetto bloccato non si tocca.' : p.note.bloccati + ' oggetti bloccati non si toccano.'), p.note.altrui && (p.note.altrui === 1 ? 'Un oggetto è stato cambiato dopo la richiesta: resta' : p.note.altrui + ' oggetti sono stati cambiati dopo la richiesta: restano') + ' com\'è adesso.', p.note.pieni && 'Dove il riquadro non può crescere, gli oggetti stanno accanto.', p.note.ordine && 'L\'ordine non cambia: scambiandosi il posto gli oggetti si coprirebbero.'].filter(Boolean);
+    return '<p class="muted small ass-somma">' + somma + '</p>' + (testi.length ? '<h4>Testi cambiati</h4><ul class="ass-l">' + testi.map((x) => '<li><s>' + corto(x.prima.testo) + '</s><br>' + corto(x.p.testo, 400) + '</li>').join('') + '</ul>' : '') + (p.via.length ? '<h4>Eliminati</h4><ul class="ass-l">' + p.via.map((k) => '<li class="via"><s>' + corto(I.testoDi(M.oggetti.leggi(k) || {})) + '</s></li>').join('') + '</ul>' : '') + note.map((t) => '<p class="muted small">' + t + '</p>').join('');
   }
 
   /* ---------- l'adattatore per il pannello ----------
      x: { M, m (collegamenti con zeno, se ci sono), docId, info, ed, io, ids() (selezione), centro(), mostra(ids) (da chiamare prima di
      scrivere: seleziona e porta in vista), annulla(voce) } */
   I.assistente = ({ M, m, docId, info, ed, io, ids, centro, mostra, annulla }) => {
-    let veri = new Map(); const buono = (o) => o && LETTI.includes(o.tipo) && !!String(I.testoDi(o)).trim(), scelti = () => I.raccogli(M, ids()).oggetti.filter(buono), tutti = () => M.oggetti.tutti().filter(buono);
+    let veri = new Map(), mandati = new Map(); const buono = (o) => o && LETTI.includes(o.tipo) && !!String(I.testoDi(o)).trim() && !(o.tipo === 'link' && /^\s*(https?:|www\.)/i.test(I.testoDi(o))), scelti = () => I.raccogli(M, ids()).oggetti.filter(buono), tutti = () => M.oggetti.tutti().filter(buono);
     const compiti = ed ? [['proponi', 'Proponi']].concat(m ? [['azioni', 'Azioni']] : [], [['riassumi', 'Riassumi']]) : [['riassumi', 'Riassumi']];
     const ultima = () => M.um && M.um.undoStack[M.um.undoStack.length - 1], fatto = (t) => { const v = ultima(); return { testo: t, annulla: v ? () => annulla(v) : null }; };
     const applica = (r) => {
-      const p = I.pianoAssistente(M, r, veri, centro(), io); if (!p.n) throw new Error('Nel frattempo la lavagna è cambiata: non c\'è più nulla da applicare');
+      const p = I.pianoAssistente(M, r, veri, centro(), io, mandati); if (!p.n) throw new Error('Nel frattempo la lavagna è cambiata: non c\'è più nulla da applicare');
       let z = I.maxZ(M); const via = new Set(p.via);
       mostra(p.crea.map((o) => o.id).concat(p.mod.filter((x) => 'x' in x.p).map((x) => x.id)));
       M.azione(() => {
@@ -178,14 +194,15 @@
       segnaposto: (c) => (c === 'proponi' ? 'Per esempio: uno schema del flusso di approvazione di una spesa, con chi decide e che cosa succede se è respinta' : c === 'azioni' ? 'Per esempio: solo quelle da fare entro il mese' : 'Per esempio: in tre punti, per chi non c\'era'),
       esempi: (c) => (c !== 'proponi' ? [] : !tutti().length ? ['Il flusso di approvazione di un preventivo', 'Una mappa mentale per organizzare un evento', 'Una retrospettiva in tre colonne'] : ids().length > 1 ? ['Raggruppa per tema', 'Metti in ordine di importanza', 'Aggiungi altre tre idee'] : ['Raggruppa i post-it per tema', 'Collega ciò che dipende da altro', 'Aggiungi i passaggi che mancano']),
       leggi(c, soloSel) {
-        const l = Zn.inOrdine(soloSel ? scelti() : tutti()), cor = M.oggetti.tutti().filter((o) => o.tipo === 'cornice'), brevi = new Map(); veri = new Map(); if (!l.length && c !== 'proponi') return { errore: 'La lavagna non ha ancora testo su cui lavorare' };
-        const voti = M.indiceVoti ? M.indiceVoti() : {}, dato = (o) => { const f = cor.filter((q) => q.id !== o.id && I.dentro(q, o)).sort((a, b) => a.w * a.h - b.w * b.h)[0], v = (voti[o.id] || []).length, n = { id: brevi.get(o.id), tipo: o.tipo === 'cornice' ? 'riquadro' : o.tipo, testo: String(I.testoDi(o)).slice(0, 4000) }; if (o.tipo === 'forma') n.forma = Object.keys(FORME).find((k) => FORME[k] === o.forma) || o.forma; const k = nomeColore(o); if (k && ['postit', 'forma', 'cornice'].includes(o.tipo)) n.colore = k; if (f && brevi.has(f.id) && o.tipo !== 'cornice') n.dentro = brevi.get(f.id); if (v) n.voti = v; if (o.zeno && o.zeno.legame && !(m && m.attiva(o) === null)) n.collegato = true; return n; };
+        const l = Zn.inOrdine(soloSel ? scelti() : tutti()), cor = M.oggetti.tutti().filter((o) => o.tipo === 'cornice'), brevi = new Map(); veri = new Map(); mandati = new Map(l.map((o) => [o.id, { testo: String(I.testoDi(o)), colore: o.colore }])); if (!l.length && c !== 'proponi') return { errore: 'La lavagna non ha ancora testo su cui lavorare' };
+        /* a votazione aperta i voti non partono: chi vota non deve sapere come sta andando */
+        const aperta = (I.sessioneValida(M.sessione).voto || {}).stato === 'attiva', voti = aperta ? {} : M.indiceVoti(), dato = (o) => { const f = cor.filter((q) => q.id !== o.id && I.dentro(q, o)).sort((a, b) => a.w * a.h - b.w * b.h)[0], v = (voti[o.id] || []).length, n = { id: brevi.get(o.id), tipo: o.tipo === 'cornice' ? 'riquadro' : o.tipo, testo: String(I.testoDi(o)) }; if (o.tipo === 'forma') n.forma = Object.keys(FORME).find((k) => FORME[k] === o.forma) || o.forma; const k = nomeColore(o); if (k && ['postit', 'forma', 'cornice'].includes(o.tipo)) n.colore = k; if (f && brevi.has(f.id) && o.tipo !== 'cornice') n.dentro = brevi.get(f.id); if (v) n.voti = v; if (o.zeno && o.zeno.legame && !(m && m.attiva(o) === null)) n.collegato = true; return n; };
         l.forEach((o, i) => { brevi.set(o.id, 'o' + (i + 1)); veri.set('o' + (i + 1), o.id); }); const contenuto = { titolo: info.titolo, parte: soloSel ? 'solo gli oggetti selezionati' : 'tutta la lavagna', oggetti: l.map(dato), collegamenti: M.connettori.tutti().filter((e) => brevi.has(e.da) && brevi.has(e.a)).map((e) => Object.assign({ da: brevi.get(e.da), a: brevi.get(e.a) }, e.testo ? { testo: e.testo } : {})) };
         return JSON.stringify(contenuto).length > 140000 ? { errore: 'C\'è troppo contenuto per una richiesta sola: seleziona una parte della lavagna' } : { contenuto, n: l.length };
       },
       bozza(c, r) {
         if (c === 'azioni') return bozzaAzioni(r); if (c === 'riassumi') return null;
-        const p = I.pianoAssistente(M, r, veri, centro(), io), d = p.n ? disegno(M, p) : '';
+        const p = I.pianoAssistente(M, r, veri, centro(), io, mandati), d = p.n ? disegno(M, p) : '';
         return { vuota: !p.n, html: p.n ? (d ? '<button type="button" class="ass-pv" data-sceltabozza aria-label="Ingrandisci l\'anteprima">' + d + '</button>' : '') + elenco(M, p) : '<p class="muted">La lavagna resta com\'è.</p>', applica: () => applica(r), scelta: () => { UI.modale('<h2>Anteprima</h2><div class="ass-pv grande">' + d.replace(/ass-fr/g, 'ass-fr2') + '</div>', { classe: 'larga' }); } };
       },
       riassunto: ed ? { nome: 'Metti sulla lavagna', fai(s) {
@@ -195,7 +212,7 @@
     };
     /* le azioni trovate: si sceglie quali mandare, poi la finestra di sempre chiede dove */
     function bozzaAzioni(r) {
-      const oggi = U.oggi(), l = lista(r.azioni, 100).map((a) => ({ nome: Zn.nomeDa(a && a.nome), descrizione: testo(a && a.descrizione, 5000), scadenza: a && /^\d{4}-\d{2}-\d{2}$/.test(a.scadenza || '') && !isNaN(Date.parse(a.scadenza)) ? a.scadenza : '', priorita: a && Number.isInteger(a.priorita) && a.priorita >= 1 && a.priorita <= 5 ? a.priorita : 0, o: a && veri.get(a.origine) || '' })).filter((a) => a.nome);
+      const oggi = U.oggi(), l = lista(r.azioni, 100).map((a) => ({ nome: Zn.nomeDa(a && a.nome), descrizione: testo(a && a.descrizione, 5000), scadenza: a && valida(a.scadenza) ? a.scadenza : '', priorita: a && Number.isInteger(a.priorita) && a.priorita >= 1 && a.priorita <= 5 ? a.priorita : 0, o: a && veri.get(a.origine) || '' })).filter((a) => a.nome);
       return { vuota: !l.length, ok: 'Manda a zeno...', html: '<ul class="ass-l">' + l.map((a, i) => { const o = a.o && M.oggetti.leggi(a.o), da = o ? corto(I.testoDi(o)) : ''; return '<li><label><input type="checkbox" checked data-az="' + i + '"><span><b>' + esc(a.nome) + '</b>' + (a.descrizione ? '<small>' + esc(a.descrizione) + '</small>' : '') + (a.scadenza || a.priorita ? '<small>' + [a.scadenza ? 'Scadenza ' + U.data(a.scadenza) + (a.scadenza < oggi ? ' (già passata)' : '') : '', a.priorita ? 'Priorità ' + a.priorita + ' su 5' : ''].filter(Boolean).join(', ') + '</small>' : '') + (da && da !== esc(a.nome) ? '<small>Da: ' + da + '</small>' : '') + '</span></label></li>'; }).join('') + '</ul>',
         async applica(el) { const si = Array.from(el.querySelectorAll('[data-az]')).filter((x) => x.checked).map((x) => l[+x.dataset.az]); if (!si.length) { UI.toast('Scegli almeno un\'azione'); return null; } return (await Zn.finestraInvio({ M, m, docId, info, ids: [], azioni: si, centro: centro() })) ? {} : null; } };
     }

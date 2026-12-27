@@ -260,7 +260,7 @@
     const w = UI.modale('<h2>Manda ' + (azioni ? voce(n, 'azione', 'azioni') : n === 1 ? (s.da[0].tipo === 'postit' ? '1 post-it' : '1 oggetto') : n + ' ' + cosa) + ' a zeno ' + N.Shell.i('mandazeno') + '</h2>' + (s.vuoti || s.legati ? '<p class="muted small">' + [s.vuoti ? voce(s.vuoti, 'vuoto non parte', 'vuoti non partono') : '', s.legati ? voce(s.legati, 'è già collegato e resta com\'è', 'sono già collegati e restano come sono') : ''].filter(Boolean).join('; ') + '.</p>' : '') +
       '<form id="zinv"><label class="campo"><span>Board</span><select name="board"><option>Carico...</option></select></label><label class="campo" data-nb hidden><span>Nome della nuova board</span><input name="nuova" maxlength="200" value="' + esc(info.titolo) + '"></label><label class="campo"><span>Gruppo</span><select name="gruppo"></select></label><label class="campo" data-ng hidden><span>Nome del nuovo gruppo</span><input name="ngruppo" maxlength="100" value="Da fare"></label>' +
       '<label class="campo"><span>Owner</span><select name="owner">' + (azioni ? '' : '<option value="autore">Autore del post-it</option>') + '<option value="io">Io</option><option value="">Nessuno</option></select></label><label class="sw zlega"><input type="checkbox" name="collega"><span><b>Tieni collegati</b><small class="muted" data-sp></small></span></label>' +
-      '<div class="azioni"><button type="button" class="btn" data-x>Annulla</button><button class="btn pri" data-ok disabled>' + (n === 1 ? 'Crea 1 elemento' : 'Crea ' + n + ' elementi') + '</button></div></form>', { classe: 'stretta', chiusa: () => fine(false) });
+      '<div class="azioni"><button type="button" class="btn" data-x>Annulla</button><button class="btn pri" data-ok disabled>' + (n === 1 ? 'Crea 1 elemento' : 'Crea ' + n + ' elementi') + '</button></div></form>', { classe: 'stretta', chiusa: () => fine(false), occupata: () => manda }); let manda = false;
     const f = w.el.querySelector('#zinv'), ok = f.querySelector('[data-ok]'), spiega = () => { f.querySelector('[data-sp]').textContent = f.collega.checked ? (azioni ? 'Sulla lavagna nasce il riquadro "Azioni", con un post-it per attività. ' : '') + 'Testo e stato restano allineati: chi cambia da una parte lo vede dall\'altra.' : 'Se è spento gli elementi sono copie, che poi vivono per conto loro.'; };
     const nuovoGr = () => { f.querySelector('[data-ng]').hidden = f.gruppo.value !== ''; };
     const gruppi = async () => {
@@ -270,11 +270,11 @@
     };
     f.board.onchange = gruppi; f.gruppo.onchange = nuovoGr; f.collega.onchange = spiega; spiega(); if (azioni || !s.da.some((o) => o.autore)) f.owner.value = '';
     f.onsubmit = async (e) => {
-      e.preventDefault(); if (ok.disabled) return; const board = f.board.value, testo = ok.textContent; if (!board && !f.nuova.value.trim()) return f.nuova.focus(); if (!f.gruppo.value && !f.ngruppo.value.trim()) return f.ngruppo.focus(); ok.disabled = true; ok.textContent = 'Un momento...';
+      e.preventDefault(); if (ok.disabled) return; const board = f.board.value, testo = ok.textContent; if (!board && !f.nuova.value.trim()) return f.nuova.focus(); if (!f.gruppo.value && !f.ngruppo.value.trim()) return f.ngruppo.focus(); ok.disabled = manda = true; ok.textContent = 'Un momento...';
       try {
         const r = await Zn.invia({ m, docId, titolo: info.titolo, x: { board, nuova: f.nuova.value.trim(), titoloBoard: f.board.selectedOptions[0].textContent, gruppo: f.gruppo.value, nuovoGruppo: f.ngruppo.value, owner: f.owner.value, collega: f.collega.checked, tipo: azioni ? 'azioni' : 'postit', voci: azioni || s.da.map((o) => ({ o })), pronte: (l) => riquadroAzioni(M, centro, l) } });
-        I.salvaPref('zenoBoard', r.board); if (f.gruppo.value) I.salvaPref('zenoGruppo', Object.assign({}, I.pref('zenoGruppo', {}), { [board]: f.gruppo.value })); fine(true); w.chiudi(); Zn.dopoInvio(r, docId);
-      } catch (er) { UI.errore(er); ok.disabled = false; ok.textContent = testo; }
+        I.salvaPref('zenoBoard', r.board); if (f.gruppo.value) I.salvaPref('zenoGruppo', Object.assign({}, I.pref('zenoGruppo', {}), { [board]: f.gruppo.value })); fine(true); manda = false; w.chiudi(); Zn.dopoInvio(r, docId);
+      } catch (er) { UI.errore(er); ok.disabled = manda = false; ok.textContent = testo; }
     };
     try { const x = await Zn.board(m.legami); f.board.innerHTML = opzBoard(x); await gruppi(); } catch (e) { UI.errore(e); w.chiudi(); }
   };

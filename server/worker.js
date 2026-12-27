@@ -203,9 +203,10 @@ function corpoAvviso(mitt) {
 }
 async function spedisci(env, a, oggetto, corpo, tag) {
   const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+    signal: AbortSignal.timeout(15000),
     method: 'POST', headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ sender: { name: env.NOME_MITTENTE || 'nautargo', email: mittente(env) }, to: [{ email: a }], subject: oggetto, htmlContent: corpo.html, textContent: corpo.txt, tags: [tag] })
-  });
+  }).catch((e) => { console.error('brevo', e && e.name); throw new Err('email', 'Non riesco a inviare l\'email in questo momento: riprova tra poco'); });
   /* nei log solo lo stato e la sigla dell'errore: mai indirizzi o contenuti */
   if (!r.ok) { let sigla = ''; try { sigla = String((await r.json()).code || '').slice(0, 40); } catch (e) { /* */ } console.error('brevo', r.status, sigla); throw new Err('email', 'Non riesco a inviare l\'email in questo momento: riprova tra poco'); }
 }
@@ -528,12 +529,16 @@ const soglia = (imp, s) => SOGLIE.filter((x) => usd(s.totale) >= imp.totale * x 
 /* a 50, 80 e 100 per cento del tetto complessivo il master riceve un'email, una volta per soglia e per mese; lo vede anche nella pagina dei consumi */
 async function avvisaSoglia(env) {
   const imp = await impostazioni(env), s = await speso(env, ''), x = soglia(imp, s), mese = ora().slice(0, 7); if (!x) return null;
+  const prima = await uno(env, 'SELECT v FROM impostazioni WHERE chiave = ?', 'avviso|' + mese);
   const r = await uno(env, 'INSERT INTO impostazioni (chiave, v, chi, il) VALUES (?1, ?2, \'\', ?3) ON CONFLICT(chiave) DO UPDATE SET v = ?2, il = ?3 WHERE CAST(v AS INTEGER) < ?4 RETURNING v', 'avviso|' + mese, String(x), ora(), x);
   if (!r || env.EMAIL_PROVA === '1' || !env.BREVO_API_KEY) return r ? x : null;
   const it = (n) => n.toFixed(2).replace('.', ','), frase = 'Questo mese l\'assistente di iris e zeno ha speso ' + it(usd(s.totale)) + ' USD, il ' + x + '% o più del tetto di ' + it(imp.totale) + ' USD.' + (x === 100 ? ' Fino al mese prossimo è fermo per tutti, tranne che per chi gestisce la piattaforma.' : ''), coda = 'Consumi e tetti sono in "Gestione piattaforma", scheda "Assistente".';
-  for (const a of String(env.MASTER || '').split(',').map((v) => v.trim()).filter(Boolean)) {
-    try { await spedisci(env, a, 'Assistente: raggiunto il ' + x + '% del tetto del mese', { html: pagina('<tr><td style="padding:8px 28px;font-size:15px;line-height:1.5">' + frase + '</td></tr><tr><td style="padding:8px 28px 24px;font-size:14px;line-height:1.5;color:#5E6C76">' + coda + '</td></tr>', mittente(env)), txt: 'nautargo - ' + frase + '\n\n' + coda + '\n\nEmail automatica inviata da ' + mittente(env) + ': non rispondere.' }, 'soglia'); } catch (e) { if (!(e instanceof Err)) console.error('soglia', e && e.name); }
+  let partite = 0; const master = String(env.MASTER || '').split(',').map((v) => v.trim()).filter(Boolean);
+  for (const a of master) {
+    try { await spedisci(env, a, 'Assistente: raggiunto il ' + x + '% del tetto del mese', { html: pagina('<tr><td style="padding:8px 28px;font-size:15px;line-height:1.5">' + frase + '</td></tr><tr><td style="padding:8px 28px 24px;font-size:14px;line-height:1.5;color:#5E6C76">' + coda + '</td></tr>', mittente(env)), txt: 'nautargo - ' + frase + '\n\n' + coda + '\n\nEmail automatica inviata da ' + mittente(env) + ': non rispondere.' }, 'soglia'); partite++; } catch (e) { if (!(e instanceof Err)) console.error('soglia', e && e.name); }
   }
+  /* nessuna email partita: la soglia torna da avvisare, con la prossima richiesta */
+  if (master.length && !partite) await fai(env, 'UPDATE impostazioni SET v = ? WHERE chiave = ? AND v = ?', prima ? prima.v : '0', 'avviso|' + mese, String(x));
   return x;
 }
 /* l'oggetto dell'assistente di una persona */
@@ -656,6 +661,8 @@ const API = {
     /* prima il contenuto dei documenti che spariscono con il conto: se un oggetto non risponde ci si ferma qui, senza avere cancellato nulla a metà */
     if ((await giro(c.env, docs.filter((d) => !d.erede).map((d) => [d.id, { via: 1 }]))).length) throw new Err('riprova', 'Non riesco a eliminare tutti i documenti in questo momento: riprova tra poco');
     const DA_LI = 15; /* la posizione delle due istruzioni che restituiscono righe: i documenti da cui esce e gli inviti caduti */
+    /* una richiesta all'assistente ancora in corso si ferma, e il suo conto si scrive prima di togliere il nome */
+    await aiuto(c.env, u.id).fetch('https://assistente/ferma', { method: 'POST' }).catch(() => {});
     const r = await DB.batch([
       /* i documenti con un altro Admin passano a lui: il passaggio resta a registro, e il nuovo titolare esce dall'elenco dei membri */
       DB.prepare('INSERT INTO registro (documento, il, chi, nome, master, azione, dettaglio) SELECT d.id, ?2, ?1, ?3, 0, \'titolare\', \'Conto del titolare eliminato: il documento passa a \' || COALESCE(NULLIF(p.nome, \'\'), p.email, \'Utente\') FROM documenti d JOIN profili p ON p.id = ' + erede + ' WHERE d.proprietario = ?1').bind(u.id, ora(), chiama(u) === 'Utente' ? '' : chiama(u)),
@@ -1297,7 +1304,7 @@ async function entrata(req, env, o) {
   const grezzo = await req.text(); if (grezzo.length > CFG.corpoMax) throw new Err('peso', 'Richiesta troppo grande');
   /* la chiave __proto__ si scarta all'ingresso: copiata in un oggetto ne cambierebbe il prototipo */
   let corpo; try { corpo = JSON.parse(grezzo, (k, v) => k === '__proto__' ? undefined : v); } catch (e) { throw new Err('richiesta', 'Richiesta non valida'); }
-  if (!corpo || typeof corpo !== 'object') throw new Err('richiesta', 'Richiesta non valida');
+  if (!corpo || typeof corpo !== 'object') corpo = {};
   const aut = req.headers.get('Authorization') || '';
   const c = { env, ip: req.headers.get('CF-Connecting-IP') || 'locale', app: typeof corpo.app === 'string' && ha(APP, corpo.app) ? corpo.app : null, tab: testo(corpo.tab, 40), token: aut.indexOf('Bearer ') === 0 ? aut.slice(7) : null, lettura: aut.indexOf('Lettura ') === 0 ? aut.slice(8) : null, origine: o, ua: req.headers.get('User-Agent'), prova: env.EMAIL_PROVA === '1' ? provaDi(corpo.prova) : null };
   await frenoGenerale(c);
@@ -1423,6 +1430,8 @@ export class Assistente extends DurableObject {
           this.occupato = false; this.corso = null; finita();
           if (e.errore) riga({ t: 'errore', codice: tardi ? 'tempo' : e.errore[0], messaggio: tardi ? 'La risposta ha richiesto troppo tempo: chiedi una cosa per volta o seleziona meno contenuto' : e.errore[1] }); else riga({ t: 'fine', r: e.r, costo: usd(e.uso.costo) });
           if (!chiuso) { chiuso = true; try { con.close(); } catch (er) { /* già chiuso da chi leggeva */ } }
+          /* l'avviso di spesa per ultimo: chi aspetta la risposta non aspetta anche l'email */
+          if (e.uso) try { await avvisaSoglia(this.env); } catch (er) { console.error('soglia', er && er.name); }
         })());
       },
       /* chi aspettava ha chiuso o ha premuto Interrompi: si ferma anche Claude, e si segna ciò che è stato consumato */
@@ -1432,8 +1441,7 @@ export class Assistente extends DurableObject {
   }
   async segna(d, uso) {
     if (!uso || (!uso.costo && !uso.entrata)) return;
-    await fai(this.env, 'INSERT INTO uso (giorno, utente, app, modello, richieste, entrata, uscita, costo) VALUES (?, ?, ?, ?, 1, ?, ?, ?) ' + SOMMA_USO, ora().slice(0, 10), d.utente, d.app, d.modello, uso.entrata, uso.uscita, uso.costo);
-    await avvisaSoglia(this.env);
+    await fai(this.env, 'INSERT INTO uso (giorno, utente, app, modello, richieste, entrata, uscita, costo) VALUES (?, COALESCE((SELECT id FROM profili WHERE id = ?), \'\'), ?, ?, 1, ?, ?, ?) ' + SOMMA_USO, ora().slice(0, 10), d.utente, d.app, d.modello, uso.entrata, uso.uscita, uso.costo);
   }
 }
 

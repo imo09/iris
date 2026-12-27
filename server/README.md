@@ -160,7 +160,7 @@ Cinque batterie, da lanciare da questa cartella. Le prime due vogliono il server
 2. `node prove/revisione.mjs`: le prove della revisione di accesso e riservatezza, 160 controlli in 8 aree con il master di prova, 148 con `MASTER` vuota. Con `LOG_SERVER=<file con l'uscita di wrangler dev>` controlla anche che nei log non finiscano segreti, indirizzi o errori non gestiti; `SOLO=1,4` lancia solo alcune aree. Dura circa 5 minuti.
 3. `node prove/legami.mjs`: collegamenti tra iris e zeno, schede vive, avvisi e richieste di accesso (55 prove).
 4. `node prove/migrazione.mjs` (anche a server spento): 32 controlli sulle migrazioni 0.7, 0.8 e 0.9. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati e applica la migrazione tutta insieme, a gruppi e un'istruzione alla volta con un'interruzione dopo ciascuna (28 punti): in ogni punto il Worker della 0.6 continua a leggere e scrivere, i controlli scritti nel file dicono che cosa manca e la ripresa porta alla struttura di `schema.sql` con i dati intatti. Dura circa 4 minuti.
-5. `node prove/assistente.mjs`: assistente, con il servizio finto acceso (`node prove/finto-claude.mjs`): attivazione, ruoli, conto, tetti, interruzione, consumi del master (61 controlli). Senza `MASTER` di prova non parte.
+5. `node prove/assistente.mjs`: assistente, con il servizio finto acceso (`node prove/finto-claude.mjs`): attivazione, ruoli, conto, tetti, interruzione, consumi del master (62 controlli). Senza `MASTER` di prova non parte.
 6. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
 
 ## Pubblicazione
