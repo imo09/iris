@@ -53,8 +53,10 @@
   I.Maniglie = Maniglie;
   function TestoMod({ id, data, campo, classe, segnaposto, stile, w, h }) {
     const c = useContext(I.Ctx), v = useContext(I.CtxVivo), k = campo || 'testo', testo = data[k] || '';
-    const [ed, setEd] = useState(false), r = useRef(null), box = useRef(null), px = useRef(null), puo = c.ed && !data.bloccato && !v.voto;
-    useEffect(() => { if (v.modTesto === id && c.ed && !data.bloccato && k === (data.tipo === 'link' ? 'titolo' : 'testo')) { setEd(true); c.chiudiModTesto(id); } }, [v.modTesto]);
+    const [ed, setEd] = useState(false), r = useRef(null), box = useRef(null), px = useRef(null), prima = useRef(''), puo = c.ed && !data.bloccato && !v.voto;
+    /* il testo di un oggetto collegato a zeno si scrive là: se adesso non si può, `fermo` lo dice e la scrittura non si apre */
+    const apri = () => { if (k === 'testo' && c.fermo && c.fermo(id)) return; prima.current = testo; setEd(true); };
+    useEffect(() => { if (v.modTesto === id && c.ed && !data.bloccato && k === (data.tipo === 'link' ? 'titolo' : 'testo')) { apri(); c.chiudiModTesto(id); } }, [v.modTesto]);
     useEffect(() => { if (ed && r.current) { r.current.focus(); r.current.select(); } }, [ed]);
     const auto = data.tipo === 'postit' && k === 'testo' && (data.dim === 'auto' || data.dim == null);
     useLayoutEffect(() => {
@@ -62,16 +64,17 @@
       px.current = I.dimAuto(testo, w - 24, h - 24, data.grassetto); box.current.style.fontSize = px.current + 'px';
     }, [auto, testo, w, h, data.grassetto, data.dim]);
     const st = Object.assign({}, I.stileTesto(data), stile || {}); if (auto && px.current) st.fontSize = px.current + 'px';
-    const salva = (val) => { if (val !== testo) c.aggiorna(id, { [k]: val }); };
-    if (ed) return html`<textarea ref=${r} className=${'tmod nodrag nowheel ' + (classe || '')} style=${st} defaultValue=${testo} aria-label="Testo"
+    /* il confronto è con il testo di quando si è cominciato: ciò che è arrivato da altri nel frattempo non va riscritto con la versione vecchia */
+    const salva = (val) => { if (val !== prima.current) c.aggiorna(id, { [k]: val }); };
+    if (ed) return html`<textarea ref=${r} className=${'tmod nodrag nowheel ' + (classe || '')} style=${st} defaultValue=${prima.current} aria-label="Testo"
       onBlur=${(e) => { setEd(false); salva(e.target.value); }}
       onKeyDown=${(e) => {
-        if (e.key === 'Escape') { e.target.value = testo; e.target.blur(); }
+        if (e.key === 'Escape') { e.target.value = prima.current; e.target.blur(); }
         else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.target.blur();
         else if (e.key === 'Tab' && data.tipo === 'postit' && !e.shiftKey) { e.preventDefault(); const val = e.target.value; setEd(false); salva(val); c.prossimoPostit(id); }
         e.stopPropagation();
       }} />`;
-    return html`<div ref=${box} className=${'ttx ' + (classe || '') + (testo ? '' : ' vuoto')} style=${st} onDoubleClick=${(e) => { if (puo) { e.stopPropagation(); setEd(true); } }}><span className="in">${testo || (c.ed ? segnaposto || '' : '')}</span></div>`;
+    return html`<div ref=${box} className=${'ttx ' + (classe || '') + (testo ? '' : ' vuoto')} style=${st} onDoubleClick=${(e) => { if (puo) { e.stopPropagation(); apri(); } }}><span className="in">${testo || (c.ed ? segnaposto || '' : '')}</span></div>`;
   }
   I.TestoMod = TestoMod;
   function Segni({ id }) {
@@ -89,12 +92,13 @@
     const c = useContext(I.Ctx), v = useContext(I.CtxVivo);
     return c.ed && !data.bloccato ? html`<${NodeResizer} isVisible=${sel && !v.voto} minWidth=${(min || [60, 40])[0]} minHeight=${(min || [60, 40])[1]} keepAspectRatio=${!!aspetto} lineClassName="rl" handleClassName="rh" onResizeStart=${() => c.inizioGesto()} />` : null;
   };
-  const Guscio = ({ id, data, selected, classe, stile, min, aspetto, children, senzaSegni }) => html`<div className=${'ogg ' + classe + (data.bloccato ? ' bloccato' : '')} style=${stile}><${Ridim} sel=${selected} data=${data} min=${min} aspetto=${aspetto} /><${Maniglie} />${children}${senzaSegni ? null : html`<${Segni} id=${id} />`}<${Lucchetto} id=${id} data=${data} selected=${selected} /></div>`;
+  const Guscio = ({ id, data, selected, classe, stile, min, aspetto, children, senzaSegni }) => html`<div className=${'ogg ' + classe + (data.bloccato ? ' bloccato' : '')} style=${stile}><${Ridim} sel=${selected} data=${data} min=${min} aspetto=${aspetto} /><${Maniglie} />${children}${data.zeno && I.SegnoZeno ? html`<${I.SegnoZeno} data=${data} />` : null}${senzaSegni ? null : html`<${Segni} id=${id} />`}<${Lucchetto} id=${id} data=${data} selected=${selected} /></div>`;
+  I.Guscio = Guscio;
   const dim = (p) => [p.width || p.data.w, p.height || p.data.h];
 
   /* ---------- tipi ---------- */
   const PostIt = memo((p) => { const [w, h] = dim(p), c = useContext(I.Ctx), v = useContext(I.CtxVivo), d = p.data, aut = v.mostraAutori && d.autore ? html`<small className="autore">${String(N.Shell.nome(d.autore) || '').split(' ')[0]}</small>` : null;
-    return html`<${Guscio} ...${p} classe=${'postit' + (v.voto ? ' votabile' : '')} stile=${{ background: d.colore }} min=${[90, 70]}><${TestoMod} id=${p.id} data=${d} w=${w} h=${h} segnaposto="Doppio clic per scrivere" />${aut}<//>`; });
+    return html`<${Guscio} ...${p} classe=${'postit' + (v.voto ? ' votabile' : '') + (d.zeno ? ' cz' + (I.altoZeno(d.zeno) > 22 ? ' due' : '') : '')} stile=${{ background: d.colore }} min=${[90, 70]}><${TestoMod} id=${p.id} data=${d} w=${w} h=${h - I.altoZeno(d.zeno)} segnaposto="Doppio clic per scrivere" />${aut}<//>`; });
   const Testo = memo((p) => { const [w, h] = dim(p); return html`<${Guscio} ...${p} classe="testo" min=${[60, 30]}><${TestoMod} id=${p.id} data=${p.data} w=${w} h=${h} segnaposto="Testo" /><//>`; });
   const Forma = memo((p) => {
     const [w, h] = dim(p), d = p.data, f = d.forma || 'rett', bs = d.bordoSpessore != null ? d.bordoSpessore : 1.5, bc = d.bordoColore || '#7D8C95';

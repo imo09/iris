@@ -128,11 +128,11 @@
     /* chi legge con un link non copia (vale come esportare) e non commenta: gli resta "Seleziona simili" */
     const v = api.puoCopiare ? [{ testo: 'Copia', ico: 'copy', fai: api.copia }] : [];
     const simili = { testo: 'Seleziona simili', ico: 'check', fai: api.simili };
-    if (!api.ed) return v.concat([simili], api.puoCommentare ? [{ testo: 'Commenta', ico: 'chat', fai: api.commenta }] : []);
+    if (!api.ed) return v.concat([simili], api.puoCommentare ? [{ testo: 'Commenta', ico: 'chat', fai: api.commenta }] : [], api.vociZeno ? api.vociZeno() : []);
     v.push({ testo: 'Taglia', ico: 'trash', fai: api.taglia }, { testo: 'Incolla', ico: 'copy', fai: api.incolla, disab: !api.haAppunti() }, { testo: 'Duplica', ico: 'copy', fai: api.duplica }, '-', simili,
       api.inGruppo() ? { testo: 'Separa', ico: 'ungroup', fai: api.separa } : { testo: 'Raggruppa', ico: 'group', fai: api.raggruppa, disab: api.nSel() < 2 },
       { testo: api.tuttiBloccati() ? 'Sblocca' : 'Blocca', ico: api.tuttiBloccati() ? 'unlock' : 'lock', fai: api.bloccaSblocca },
-      { testo: 'Primo piano', ico: 'front', fai: () => api.ordine(true) }, { testo: 'Sfondo', ico: 'dietro', fai: () => api.ordine(false) }, '-',
+      { testo: 'Primo piano', ico: 'front', fai: () => api.ordine(true) }, { testo: 'Sfondo', ico: 'dietro', fai: () => api.ordine(false) }, ...(api.vociZeno ? api.vociZeno() : []), '-',
       { testo: 'Commenta', ico: 'chat', fai: api.commenta }, '-', { testo: 'Elimina', ico: 'trash', pericolo: true, fai: api.elimina });
     return v;
   };

@@ -1,0 +1,63 @@
+# iris + zeno - handoff 0.9 (26/12/2026)
+
+Piano di riferimento: `iris-zeno-piano-0.7.md`, sezione sull'assistente (0.9, passi IA0-IA4). La 0.9 comprende la 0.8 (`iris-zeno-handoff-0.8.md`), pubblicate insieme il 27/12/2026. Rami di lavoro: `claude/ecstatic-galileo-0lwxnb` in iris e in zeno.
+
+## Fatto
+
+1. **IA0 - Fondamenta**: rotta `/assistente` e funzioni `assistente.*` nel server, un oggetto `Assistente` per persona, tetti e contatori, avvisi di spesa al master, pagina dei consumi in "Gestione piattaforma", pannello comune con attivazione e scelta del modello (Opus 5.6 iniziale, Sonnet 5.6, Haiku 5.5).
+2. **IA1 - Bozza da descrizione**: in iris flussi, mappe, colonne e griglie con disposizione automatica; in zeno gruppi, elementi, sotto-elementi, stato, scadenza e priorità.
+3. **IA2 - Modifica dell'esistente**: aggiungere, collegare, riordinare, raggruppare per tema, scomporre, proporre scadenze, riassumere; su tutto il documento o sulla selezione.
+4. **IA3 - Voce**: dettatura del browser dove c'è, altrimenti il microfono della tastiera.
+5. **IA4 - Tra le due app**: "Azioni" trova le cose da fare sulla lavagna e le manda a zeno. Con "Tieni collegati" nasce il riquadro "Azioni" con un post-it per attività: il testo di partenza non si tocca.
+
+## Scelte
+
+1. **Il server non tocca il documento**: la risposta è una proposta. L'app la controlla, ne calcola posizioni e operazioni, la mostra come bozza e la ricalcola sul documento com'è al momento di "Applica".
+2. **Id brevi**: a Claude arrivano `o1`, `e1`, `g1`, mai gli id veri. Una risposta può toccare solo ciò che è stato mandato.
+3. **Che cosa parte**: testi, forme, colori, riquadri, collegamenti e numero dei voti in iris; nomi, descrizioni, stati e valori delle colonne in zeno. Con la selezione partono anche il titolo e i nomi dei gruppi. Mai owner, email, commenti, allegati e link di zeno; di un link in iris parte solo il titolo, se non è un indirizzo.
+4. **Oggetti protetti**: in iris un oggetto bloccato non si tocca e uno collegato a zeno non cambia testo e non si elimina; la bozza lo dice.
+5. **Modifiche di altri**: la proposta ricorda com'erano gli oggetti alla richiesta. Ciò che qualcuno ha riscritto nel frattempo non si sovrascrive e non si elimina, e la bozza lo dice.
+6. **Annulla**: in iris è un solo passo della storia; in zeno rimette i valori di prima campo per campo, tranne ciò che è cambiato dopo. Un gruppo o un elemento nato dalla proposta resta, se qualcuno ci ha messo dentro altro.
+7. **Voti**: a votazione aperta non partono.
+8. **Peso**: pannello e adattatori sono file su richiesta, contati a parte in `prove/controlli.js` (limite 50,00 kB compressi); il codice all'apertura resta sotto i 250,00 kB.
+
+## Interfacce per chi prosegue
+
+1. **Pannello**: `N.Shell.apriAssistente(pulsante, () => adattatore)`; la forma dell'adattatore è descritta in testa a `nucleo/assistente.js`.
+2. **Piani**: `N.I.pianoAssistente(M, risposta, veri, centro, io, mandati)` e `N.Z.pianoAssistente(B, risposta, veri, creaColonne, mandati)` non scrivono nulla: restituiscono ciò che cambierebbe. L'ultimo argomento, `mandati`, è com'erano gli oggetti alla richiesta.
+3. **Disposizioni**: `N.I.disposizioni.disponi(nodi, archi, come)`, senza legami con la lavagna.
+4. **Compiti**: istruzioni, forma della risposta, ruolo e impegno stanno in `server/assistente.js` (`COMPITI`, `SCHEMI`, `TESTI`). Un compito nuovo va aggiunto lì e tra i `compiti` dell'adattatore.
+5. **Prezzi**: `MODELLI` in `server/assistente.js`.
+
+## Prove
+
+1. **Server** (`wrangler dev` e `prove/finto-claude.mjs` accesi): `server.mjs` 431 su 431, `legami.mjs` 55 su 55, `assistente.mjs` 62 su 62, `migrazione.mjs` 32 su 32, `revisione.mjs` 160 su 160.
+2. **iris**: `assistente` 25 su 25 (iris e zeno, con il server), `fumo` 71 su 71, `legami` 15 su 15, `nuvola` 57 su 57, `guscio` 74 su 74, `controlli` e `contrasti` a posto.
+3. **zeno**: `fumo` 60 su 60, `nuvola` 28 su 28, `guscio` 74 su 74, `contrasti` a posto.
+
+## Revisione
+
+Revisione indipendente con 20 difetti, nessuno di gravità alta: 19 corretti, uno accettato. I principali, con la prova che li copre in `prove/assistente.js`:
+
+1. **Lavoro di altri**: la bozza sovrascriveva ciò che un collega aveva scritto nel frattempo.
+2. **Annulla in zeno**: un elemento poteva restare in un gruppo eliminato, quindi sparire.
+3. **Testi lunghi**: oltre 4.000 caratteri venivano mandati tagliati e poi riscritti tagliati. Ora partono interi.
+4. **Riquadri**: crescendo potevano coprire i vicini, o ingrandirsi anche se bloccati.
+5. **Voti nascosti**: con un riassunto si potevano leggere a votazione aperta.
+6. **Pannello**: seguiva la selezione ridisegnandosi, e perdeva modello scelto, fuoco e dettatura.
+7. **Rete**: una connessione caduta in silenzio lasciava il pannello in attesa; ora si ferma dopo 40 secondi senza segni dal server.
+
+Accettato: chi elimina il conto e si registra di nuovo riparte con il tetto personale a zero. Per evitarlo si dovrebbe conservare un'impronta dell'indirizzo dopo l'eliminazione; il tetto complessivo limita comunque la spesa.
+
+## Pubblicazione
+
+Fatta il 27/12/2026 insieme alla 0.8, nell'ordine: `server/migrazioni/0.8.sql` (controllo `n = 10`), `server/migrazioni/0.9.sql` (controllo `n = 4`), Worker con `npx wrangler deploy`, unione dei rami in `main`. In `wrangler.jsonc` c'è ora `preview_urls` a `false`: senza, `wrangler deploy` riaccende gli indirizzi di anteprima.
+
+Restano due impostazioni. Il segreto `ANTHROPIC_API_KEY`: finché manca l'assistente non compare; il resto della versione funziona. La variabile `MASTER`, vuota: senza, nessuno vede i consumi, cambia i tetti o riceve gli avvisi di spesa.
+
+## Non verificato
+
+1. **Claude vero**: tutte le prove usano un servizio finto. Mancano una prova con la chiave vera (qualità delle proposte, tempi, costo dichiarato) e una con un rifiuto e la sua riserva.
+2. **Migrazioni sui dati veri di produzione**: provate su database locali.
+3. **Dettatura con un microfono vero**: provata con un riconoscimento simulato.
+4. **Dispositivi veri**: telefono e tablet sono provati solo come larghezza di schermo.

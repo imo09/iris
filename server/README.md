@@ -4,12 +4,13 @@ Server su Cloudflare usato dalle due app quando `N.CONFIG.api` è valorizzato (`
 
 ## Com'è fatto
 
-1. **Worker `nucleo`** (`worker.js`): accesso con password o con codice via email, sessioni e dispositivi, lasciapassare tra le app, documenti, ruoli e condivisione, inviti via email, lettura con il link, registro, gestione della piattaforma, rubrica. Indirizzo: `https://nucleo.nautargo.workers.dev`.
-2. **Database D1 `nucleo`** (`schema.sql`, migrazioni in `migrazioni/`), giurisdizione UE: profili, codici, tentativi di password, sessioni, lasciapassare, connessioni aperte, documenti, membri, inviti, invii degli inviti, registro, documenti eliminati dal master, contatti, schede dei file, viste di zeno, contatori.
+1. **Worker `nucleo`** (`worker.js`): accesso con password o con codice via email, sessioni e dispositivi, lasciapassare tra le app, documenti, ruoli e condivisione, inviti via email, lettura con il link, registro, gestione della piattaforma, rubrica, assistente. Indirizzo: `https://nucleo.nautargo.workers.dev`.
+2. **Database D1 `nucleo`** (`schema.sql`, migrazioni in `migrazioni/`), giurisdizione UE: profili, codici, tentativi di password, sessioni, lasciapassare, connessioni aperte, documenti, membri, inviti, invii degli inviti, registro, documenti eliminati dal master, contatti, schede dei file, viste di zeno, contatori, consumi e attivazioni dell'assistente.
 3. **Oggetto `Documento`** (Durable Object con SQLite, giurisdizione UE), uno per documento: board di zeno, lavagna di iris (aggiornamenti Yjs), versioni, commenti, file, connessioni in tempo reale.
-4. **Email**: codice di accesso, avviso di cambio password e invito partono con l'API di Brevo dal mittente `noreply@nautargo.com`. I modelli sono in `docs/email/` (gli stessi testi sono in `worker.js`).
-5. **Pulizia regolare**: una sveglia del Worker, a ogni ora (`triggers` in `wrangler.jsonc`), toglie dal database ciò che è scaduto. Vedi "Pulizia".
-6. **Piano gratuito di Cloudflare**: ogni invocazione (del Worker o di un oggetto) resta sotto le 50 richieste interne, per quanti siano i documenti coinvolti. Dove un'azione tocca molti documenti (sessione chiusa, conto eliminato) il Worker non li chiama uno per uno: avvia un giro tra gli oggetti `Documento`, in cui ciascuno fa la sua parte e passa il resto dell'elenco ad altri (5 rami a ogni passaggio: 1.000 documenti in 5 passaggi).
+4. **Oggetto `Assistente`** (Durable Object senza dati), uno per persona: tiene una richiesta per volta e parla con le API di Claude. Vedi "Assistente".
+5. **Email**: codice di accesso, avviso di cambio password, invito e avviso di spesa partono con l'API di Brevo dal mittente `noreply@nautargo.com`. I modelli sono in `docs/email/` (gli stessi testi sono in `worker.js`).
+6. **Pulizia regolare**: una sveglia del Worker, a ogni ora (`triggers` in `wrangler.jsonc`), toglie dal database ciò che è scaduto. Vedi "Pulizia".
+7. **Piano gratuito di Cloudflare**: ogni invocazione (del Worker o di un oggetto) resta sotto le 50 richieste interne, per quanti siano i documenti coinvolti. Dove un'azione tocca molti documenti (sessione chiusa, conto eliminato) il Worker non li chiama uno per uno: avvia un giro tra gli oggetti `Documento`, in cui ciascuno fa la sua parte e passa il resto dell'elenco ad altri (5 rami a ogni passaggio: 1.000 documenti in 5 passaggi).
 
 ## Accesso e sessioni
 
@@ -70,6 +71,17 @@ I valori sono `lettore`, `editor`, `admin`, in ordine crescente. Il titolare è 
 8. **Eliminazione definitiva da parte del master** (in veste di master, cioè di un documento di cui non è titolare): il registro del documento non si cancella e riceve una riga in più, `elimina`, con il titolo del documento e il suo titolare. `master.registro(doc)` risponde anche per quel documento, che per tutti gli altri non esiste più. La traccia resta un anno, poi la toglie la pulizia. Quando a eliminare è il titolare (anche se è un master) il registro sparisce con il documento, come sempre.
 9. `master.registro(doc)`: il registro del documento. `master.registro()` senza documento (o con `null`): le ultime 200 azioni fatte in veste di master su tutta la piattaforma, dalla più recente, nella stessa forma del registro con in più `documento` e `titolo` (per un documento eliminato dal master, il titolo che aveva).
 
+## Assistente
+
+1. **Richiesta**: `POST /assistente` con `{ app, tab, doc, compito, modello, richiesta, contenuto, oggi }`. Il Worker controlla sessione, ruolo (Editor per le proposte, Lettore per i riassunti, mai l'ospite), attivazione e misura, poi passa all'oggetto `Assistente` della persona. Compiti, istruzioni e forma delle risposte stanno in `assistente.js`.
+2. **Risposta**: righe JSON mentre Claude lavora: `{ t: 'battito' }`, `{ t: 'avanti', n }`, e in fondo `{ t: 'fine', r, costo }` oppure `{ t: 'errore', codice, messaggio }`. Il documento non lo tocca il server: la risposta è una proposta che l'app controlla e che la persona applica.
+3. **Contenuto come dato**: il documento viaggia dentro un marcatore che il suo testo non può chiudere, con l'istruzione di non prendere ordini da ciò che vi è scritto; la risposta ha una forma fissa e può indicare solo oggetti di quel documento.
+4. **Interruzione**: chiudere la connessione, o `assistente.ferma()`, ferma anche Claude; ciò che si è consumato si conta lo stesso. Una richiesta dura al massimo 4 minuti.
+5. **Conto e tetti**: dai token che l'API dichiara per ogni risposta, al prezzo di ogni modello. Valori di partenza: 1,00 USD al giorno e 10,00 USD al mese per persona, 80,00 USD al mese per tutti. I tetti si controllano prima di partire: l'ultima richiesta può superarli di poco. Il master non ha tetti, ma la sua spesa conta nel totale; a 50, 80 e 100 per cento riceve un'email.
+6. **Riserva**: con Opus e Sonnet, se i controlli di sicurezza del modello rifiutano una richiesta, l'API la ripete da sola con un altro modello adatto (`fallbacks: 'default'`). Con Haiku non c'è.
+7. **Che cosa resta**: `uso` (contatori per giorno, persona, app e modello, 400 giorni), `consensi` (chi ha attivato, e quando), `impostazioni`. Mai il testo.
+8. **Prezzi e modelli**: in `MODELLI`, dentro `assistente.js`. Se cambiano i listini vanno aggiornati lì.
+
 ## Altre regole
 
 1. **Dati dal client**: i parametri di ogni funzione prendono la forma dichiarata in un punto solo (`FORMA` in `worker.js`), prima di ogni altra cosa: dove serve un testo vale un testo (o un numero, scritto in cifre), dove serve un numero un numero finito, e tutto il resto conta come vuoto. Nessun valore viene convertito alla cieca, quindi nessun parametro di forma inattesa può mandare in errore il server; gli argomenti oltre la forma dichiarata si scartano. Lo stesso vale per ciò che sta dentro i dati (ordine, nomi, opzioni di una board) e per i messaggi del tempo reale. Gli identificativi accettano solo lettere, cifre, trattino e trattino basso (64 caratteri); tipo delle colonne, colori e opzioni hanno una forma obbligata; la chiave `__proto__` si scarta all'ingresso. Il server non interpreta gli aggiornamenti della lavagna: li conserva e li inoltra.
@@ -118,7 +130,8 @@ Le chiamate sono `POST /rpc` con `{ f, a, app, tab }` e `Authorization: Bearer <
 
 1. **Segreto `BREVO_API_KEY`**: chiave API di Brevo. Finché manca, la richiesta del codice risponde "L'invio delle email non è ancora configurato" e gli inviti nascono senza email (`inviata` falso). Si imposta dal pannello di Cloudflare (Worker `nucleo`, Impostazioni, Variabili e segreti) oppure con `npx wrangler secret put BREVO_API_KEY`.
 2. **Variabili** (in `wrangler.jsonc`): `MITTENTE`, `NOME_MITTENTE`, `GIURISDIZIONE` (`eu`), `MASTER` (indirizzi dei master separati da virgola; vuota finché non vengono comunicati). Nello stesso file i freni (`ratelimits`): `FRENO_CODICI`, `FRENO_ACCESSO`, `FRENO`, `FRENO_ENTRA` (prove di password), `FRENO_PASSA` (lasciapassare); e la sveglia della pulizia (`triggers.crons`, al minuto 23 di ogni ora).
-3. **Dominio del mittente**: `nautargo.com` va autenticato in Brevo con i record DNS che Brevo indica (DKIM, codice Brevo, DMARC).
+3. **Segreto `ANTHROPIC_API_KEY`**: chiave delle API di Claude, dalla Console di Anthropic, con credito disponibile. Finché manca l'assistente non compare in nessuna app. Si imposta come `BREVO_API_KEY`: `npx wrangler secret put ANTHROPIC_API_KEY`. Conviene mettere un limite di spesa mensile anche nella Console. Opus 5.6 richiede che l'organizzazione accetti la conservazione dei dati per 30 giorni.
+4. **Dominio del mittente**: `nautargo.com` va autenticato in Brevo con i record DNS che Brevo indica (DKIM, codice Brevo, DMARC).
 
 ## Sviluppo in locale
 
@@ -129,21 +142,26 @@ Le chiamate sono `POST /rpc` con `{ f, a, app, tab }` e `Authorization: Bearer <
    ORIGINI=http://localhost:8123,http://localhost:8124
    GIURISDIZIONE=no
    MASTER=master@esempio.it, Secondo.Master@Esempio.it
+   ANTHROPIC_API_KEY=prova
+   ANTHROPIC_BASE_URL=http://localhost:8790
    ```
    Con `EMAIL_PROVA=1` le email non partono e ciò che conterrebbero torna nelle risposte: il codice di accesso (`codiceProva`, `linkProva`), l'esito dell'avviso di cambio password (`avvisoProva`), il token e il testo dell'invito (`invitoProva`). Si possono inoltre chiedere una sessione breve di pochi istanti (`resta` uguale a `{ provaMs }`), un link di lettura a scadenza breve (`giorni` uguale a `{ provaMs }`), un rinvio senza l'attesa di 24 ore (terzo argomento `{ senzaAttesa: true }`) e un ricontrollo più frequente delle connessioni in tempo reale (`?provaMs=<millisecondi>` in coda all'indirizzo della connessione). Non va mai impostata sul server pubblicato.
    **Tetti delle email in locale**: in modalità prova le email non partono e i tetti giornalieri non contano, altrimenti le prove si fermerebbero dopo poche centinaia di codici. Per provarli una chiamata li chiede di propri nel corpo: `{ f, a, prova: { spazio: 'nome', tetti: { email: 5, nuove: 2, rete: 3, inviti: 2, avvisi: 1 } } }`. Con `tetti` la chiamata attraversa gli stessi controlli della produzione, con quei valori e contando nello spazio indicato (la chiave dei contatori diventa `<giorno>|~<spazio>|<nome>`); il codice torna nella risposta solo se l'email sarebbe partita. Con il solo `spazio` si contano a parte anche gli inviti per persona e i codici per indirizzo: è così che le prove usano gli indirizzi fissi dei master senza limiti di lancio. Il campo `prova` si legge solo con `EMAIL_PROVA=1`: sul server pubblicato non esiste e i tetti sono sempre quelli veri.
+   `ANTHROPIC_BASE_URL` manda le richieste dell'assistente al servizio finto delle prove (`node prove/finto-claude.mjs`): vale solo con `EMAIL_PROVA=1`. Non mettere in locale una chiave vera insieme alle prove.
    `MASTER` in locale indica il master di prova: `master@esempio.it` è l'indirizzo che usano le prove (il secondo, scritto con spazi e maiuscole, serve a provare che non contano). Senza la riga le prove controllano il caso della variabile vuota.
 3. Database locale nuovo: `npx wrangler d1 execute nucleo --local --file schema.sql`. Database locale creato con la 0.6: `npx wrangler d1 execute nucleo --local --file migrazioni/0.7.sql` (una volta sola, a server fermo). Un database locale creato con una versione precedente di questa 0.7 conviene ricrearlo (basta cancellare `.wrangler/state`): la tabella delle sessioni ha cambiato forma. Poi `npx wrangler dev --port 8787`. La pulizia regolare in locale si chiama a mano: `curl "http://localhost:8787/cdn-cgi/local/scheduled"`.
 4. Nel browser, sul sito servito in locale: `localStorage.setItem('np:api', 'http://localhost:8787')` e ricarica. Senza questa voce in locale l'app resta in modalità prova.
 
 ## Prove
 
-Tre batterie, da lanciare da questa cartella. Le prime due vogliono il server locale acceso e vanno lanciate nelle due configurazioni, con il master di prova in `.dev.vars` e con la variabile `MASTER` vuota (provano cose diverse). Si possono rilanciare quante volte si vuole: gli indirizzi fissi dei master contano codici e inviti in uno spazio proprio di ogni lancio. `npm run prova` le lancia tutte e tre.
+Cinque batterie, da lanciare da questa cartella. Le prime due vogliono il server locale acceso e vanno lanciate nelle due configurazioni, con il master di prova in `.dev.vars` e con la variabile `MASTER` vuota (provano cose diverse). Si possono rilanciare quante volte si vuole: gli indirizzi fissi dei master contano codici e inviti in uno spazio proprio di ogni lancio. `npm run prova` le lancia tutte.
 
 1. `node prove/server.mjs`: 431 controlli con il master di prova, 393 con `MASTER` vuota. Coprono accesso con codice e password, blocco, accessi contemporanei, sessioni e dispositivi, lasciapassare, ruoli e ogni loro divieto, cessione, inviti via email e loro limiti, testi dell'email d'invito, lettura con il link e riservatezza dell'ospite, tempo reale (sessioni chiuse su 130 documenti, ricontrollo periodico, cestino, saluto), commenti, registro, master (link senza codice, ingressi, traccia delle eliminazioni), tipi in ingresso, tetti giornalieri delle email, pulizia regolare, file, zeno, iris, dati ostili, eliminazione del conto (anche con molti documenti), sessioni aperte dalla 0.6, link di accesso. Alcuni controlli leggono e scrivono il database locale con wrangler e chiamano la sveglia della pulizia. Dura circa 2 minuti.
 2. `node prove/revisione.mjs`: le prove della revisione di accesso e riservatezza, 160 controlli in 8 aree con il master di prova, 148 con `MASTER` vuota. Con `LOG_SERVER=<file con l'uscita di wrangler dev>` controlla anche che nei log non finiscano segreti, indirizzi o errori non gestiti; `SOLO=1,4` lancia solo alcune aree. Dura circa 5 minuti.
-3. `node prove/migrazione.mjs` (anche a server spento): 25 controlli sulla migrazione 0.7. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati e applica la migrazione tutta insieme, a gruppi e un'istruzione alla volta con un'interruzione dopo ciascuna (28 punti): in ogni punto il Worker della 0.6 continua a leggere e scrivere, i controlli scritti nel file dicono che cosa manca e la ripresa porta alla struttura di `schema.sql` con i dati intatti. Dura circa 4 minuti.
-4. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
+3. `node prove/legami.mjs`: collegamenti tra iris e zeno, schede vive, avvisi e richieste di accesso (55 prove).
+4. `node prove/migrazione.mjs` (anche a server spento): 32 controlli sulle migrazioni 0.7, 0.8 e 0.9. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati e applica la migrazione tutta insieme, a gruppi e un'istruzione alla volta con un'interruzione dopo ciascuna (28 punti): in ogni punto il Worker della 0.6 continua a leggere e scrivere, i controlli scritti nel file dicono che cosa manca e la ripresa porta alla struttura di `schema.sql` con i dati intatti. Dura circa 4 minuti.
+5. `node prove/assistente.mjs`: assistente, con il servizio finto acceso (`node prove/finto-claude.mjs`): attivazione, ruoli, conto, tetti, interruzione, consumi del master (62 controlli). Senza `MASTER` di prova non parte.
+6. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
 
 ## Pubblicazione
 
@@ -153,6 +171,25 @@ Aggiornamenti dello schema su un database già creato:
 
 1. 25/12/2026: `ALTER TABLE codici ADD COLUMN richiesta TEXT;`.
 2. Versione 0.7: `migrazioni/0.7.sql`, **prima** di pubblicare il Worker della 0.7. Conviene provarla prima con `node prove/migrazione.mjs`.
+
+3. Versione 0.8: `migrazioni/0.8.sql`, **prima** di pubblicare il Worker della 0.8.
+
+4. Versione 0.9: `migrazioni/0.9.sql`, **prima** di pubblicare il Worker della 0.9.
+
+### Migrazione 0.9 su un database remoto
+
+Un solo gruppo: tre tabelle nuove e un indice, nessuna tabella esistente toccata. È ripetibile e il Worker della 0.8 continua a funzionare prima, durante e dopo.
+
+1. Applica `migrazioni/0.9.sql`. Controllo: la query scritta nel file deve dare `n = 4`; se è meno, si riapplica tutto.
+2. Pubblica il Worker della 0.9 (crea da sé l'oggetto `Assistente`), poi le app.
+3. Imposta il segreto `ANTHROPIC_API_KEY`: da quel momento il pulsante "Assistente" compare nelle app. L'interruttore in "Gestione piattaforma", scheda "Assistente", lo spegne per tutti in ogni momento.
+
+### Migrazione 0.8 su un database remoto
+
+Un solo gruppo: cinque tabelle nuove con i loro indici, nessuna tabella esistente toccata. È ripetibile e il Worker della 0.7 continua a funzionare prima, durante e dopo.
+
+1. Applica `migrazioni/0.8.sql`. Controllo: la query scritta nel file deve dare `n = 10`; se è meno, si riapplica tutto.
+2. Pubblica il Worker della 0.8, poi le app. In quest'ordine: le app della 0.8 chiamano funzioni che il Worker della 0.7 non ha, mentre le app della 0.7 funzionano con il Worker della 0.8.
 
 ### Migrazione 0.7 su un database remoto
 
