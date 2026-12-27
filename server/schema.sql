@@ -267,6 +267,14 @@ CREATE TABLE IF NOT EXISTS consensi (
   il TEXT NOT NULL
 );
 
+-- chi può usare l'assistente perché un master lo ha abilitato: chi (il master) e quando. I master non hanno una riga: lo possono usare sempre.
+-- Senza questa riga il server rifiuta ogni richiesta della persona
+CREATE TABLE IF NOT EXISTS abilitati (
+  utente TEXT PRIMARY KEY,
+  chi TEXT NOT NULL,
+  il TEXT NOT NULL
+);
+
 -- impostazioni della piattaforma decise dal master. chiave "assistente": tetti, modello iniziale e interruttore; "avviso|AAAA-MM": soglia già segnalata
 CREATE TABLE IF NOT EXISTS impostazioni (
   chiave TEXT PRIMARY KEY,

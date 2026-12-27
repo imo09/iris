@@ -24,7 +24,7 @@ const CFG = {
   breveOre: 12, vistoMs: 300000, sessioniMax: 50, passaSec: 30,
   /* inviti via email: quanti al giorno per persona, ore prima di un nuovo invio alla stessa coppia documento e indirizzo; ospiti collegati per documento;
      righe di registro per documento e righe lette; documenti per pagina della gestione */
-  invitiGiorno: 20, rinvioOre: 24, ospitiMax: 50, registroMax: 500, registroLetto: 200, gestionePagina: 50,
+  invitiGiorno: 20, rinvioOre: 24, ospitiMax: 50, registroMax: 500, registroLetto: 200, gestionePagina: 50, abilitatiPagina: 8,
   /* pulizia: righe cancellate al più da ogni istruzione a ogni passaggio; giorni in cui resta il registro di un documento eliminato per sempre dal master */
   puliziaMax: 5000, tracciaGiorni: 365,
   /* collegamenti tra iris e zeno: legami per documento e per chiamata, board interrogate da una sola chiamata (il piano gratuito concede 50 richieste
@@ -543,10 +543,15 @@ async function avvisaSoglia(env) {
 }
 /* l'oggetto dell'assistente di una persona */
 const aiuto = (env, id) => { const g = env.GIURISDIZIONE, ns = g && g !== 'no' ? env.AIUTO.jurisdiction(g) : env.AIUTO; return ns.get(ns.idFromName(id)); };
-/* una richiesta all'assistente: qui si controllano persona, ruolo, attivazione e misura; tetti e conto li tiene l'oggetto della persona.
+/* chi può usare l'assistente: il master sempre, ogni altra persona solo se un master l'ha abilitata (tabella abilitati) */
+const NON_ABILITATO = 'L\'assistente non è abilitato per il tuo conto: lo abilita chi gestisce la piattaforma';
+const abilitato = async (env, id, capo) => !!capo || !!(await uno(env, 'SELECT 1 AS x FROM abilitati WHERE utente = ?', id));
+/* una richiesta all'assistente: qui si controllano persona, abilitazione, ruolo, attivazione e misura; tetti e conto li tiene l'oggetto della persona.
    La risposta è un flusso di righe JSON: { t: 'battito' }, { t: 'avanti', n }, e alla fine { t: 'fine', r } oppure { t: 'errore', codice, messaggio } */
 async function assistente(c, corpo) {
   const u = await devoEssere(c), k = stringa(corpo.compito), x = ha(COMPITI, k) ? COMPITI[k] : null, richiesta = stringa(corpo.richiesta).trim(), contenuto = corpo.contenuto;
+  /* prima di ogni altra cosa: chi non è abilitato non arriva né al documento né a Claude */
+  if (!(await abilitato(c.env, u.id, u.master))) throw new Err('abilitazione', NON_ABILITATO);
   if (!x || !contenuto || typeof contenuto !== 'object') throw new Err('richiesta', 'Richiesta non valida');
   const { d } = await (x.ruolo === 'lettore' ? serve : scrive)(c, stringa(corpo.doc), x.ruolo); if (d.app !== x.app) throw new Err('richiesta', 'Richiesta non valida');
   if (richiesta.length > CFG.richiestaMax) throw new Err('peso', 'La richiesta è troppo lunga: al massimo ' + CFG.richiestaMax + ' caratteri');
@@ -678,7 +683,7 @@ const API = {
       DB.prepare('DELETE FROM viste WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM tentativi WHERE chiave = ?').bind(await chiaveTentativi(u.email)),
       DB.prepare('DELETE FROM nomi_gruppi WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM avvisi_ignorati WHERE utente = ?1 OR persona = ?1').bind(u.id), DB.prepare('DELETE FROM richieste WHERE utente = ?').bind(u.id),
       /* i consumi dell'assistente restano nei totali della piattaforma, senza più dire di chi erano */
-      DB.prepare('INSERT INTO uso (giorno, utente, app, modello, richieste, entrata, uscita, costo) SELECT giorno, \'\', app, modello, richieste, entrata, uscita, costo FROM uso WHERE utente = ? ' + SOMMA_USO).bind(u.id), DB.prepare('DELETE FROM uso WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM consensi WHERE utente = ?').bind(u.id),
+      DB.prepare('INSERT INTO uso (giorno, utente, app, modello, richieste, entrata, uscita, costo) SELECT giorno, \'\', app, modello, richieste, entrata, uscita, costo FROM uso WHERE utente = ? ' + SOMMA_USO).bind(u.id), DB.prepare('DELETE FROM uso WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM consensi WHERE utente = ?').bind(u.id), DB.prepare('DELETE FROM abilitati WHERE utente = ?').bind(u.id),
       DB.prepare('DELETE FROM codici WHERE email = ?').bind(await chiaveCodice(c, u.email)), DB.prepare('DELETE FROM profili WHERE id = ?').bind(u.id)
     ]);
     await chiudi(c.env, 'utente = ?1', u.id);
@@ -1169,16 +1174,17 @@ const API = {
     await avvisaDoc(c, [d.id], 'richieste');
   },
   /* ---------- assistente ---------- */
-  /* ciò che serve al pannello: se è acceso, se la persona lo ha attivato, i modelli, quanto ha speso e se un tetto lo ferma */
+  /* ciò che serve al pannello: se è acceso, se la persona è abilitata e lo ha attivato, i modelli, quanto ha speso e se un tetto lo ferma */
   'assistente.stato': async (c) => {
     const u = await devoEssere(c), imp = await impostazioni(c.env), s = await speso(c.env, u.id), si = await uno(c.env, 'SELECT il FROM consensi WHERE utente = ?', u.id);
     return Object.assign({
-      acceso: !!c.env.ANTHROPIC_API_KEY && imp.attivo, consenso: !!si, modello: imp.modello, modelli: Object.keys(MODELLI).map((id) => ({ id, nome: MODELLI[id].nome, nota: MODELLI[id].nota })),
+      acceso: !!c.env.ANTHROPIC_API_KEY && imp.attivo, abilitato: await abilitato(c.env, u.id, u.master), consenso: !!si, modello: imp.modello, modelli: Object.keys(MODELLI).map((id) => ({ id, nome: MODELLI[id].nome, nota: MODELLI[id].nota })),
       giorno: { speso: usd(s.giorno), tetto: imp.giorno }, mese: { speso: usd(s.mese), tetto: imp.mese }, pieno: pieno(imp, s, u.master)
     }, u.master ? { master: true, soglia: soglia(imp, s) } : {});
   },
+  /* l'attivazione con l'avviso di riservatezza: la dà solo chi è abilitato, la ritira chiunque */
   'assistente.consenso': async (c, si) => {
-    const u = await devoEssere(c);
+    const u = await devoEssere(c); if (si && !(await abilitato(c.env, u.id, u.master))) throw new Err('abilitazione', NON_ABILITATO);
     if (si) await fai(c.env, 'INSERT INTO consensi (utente, il) VALUES (?, ?) ON CONFLICT(utente) DO NOTHING', u.id, ora()); else await fai(c.env, 'DELETE FROM consensi WHERE utente = ?', u.id);
   },
   /* interrompe la richiesta in corso, se c'è, e risponde quando il turno è di nuovo libero e il conto è scritto: chiudere la connessione può non
@@ -1206,6 +1212,24 @@ const API = {
     /* con un tetto nuovo le soglie ripartono: valgono come già segnalate solo quelle superate anche adesso, che il master sta guardando */
     if (n.totale !== imp.totale) await scriviImp(c.env, 'avviso|' + ora().slice(0, 7), String(soglia(n, await speso(c.env, u.id))), u.id);
     return n;
+  },
+  /* chi può usare l'assistente, per il master: le persone della piattaforma con il loro stato, prima le abilitate; ricerca su nome ed email.
+     Di un master dice solo che lo è: lo decide la variabile MASTER, qui non si cambia */
+  'assistente.persone': async (c, ricerca, pagina) => {
+    await devoMaster(c); ricerca = testo(ricerca, 100).toLowerCase(); pagina = Math.max(1, Math.min(100000, Math.floor(pagina)));
+    const [r, n] = await c.env.DB.batch([c.env.DB.prepare('SELECT p.id, p.nome, p.email, a.il, COALESCE(NULLIF(m.nome, \'\'), m.email, \'\') AS da FROM profili p LEFT JOIN abilitati a ON a.utente = p.id LEFT JOIN profili m ON m.id = a.chi ' +
+      'WHERE ?1 = \'\' OR instr(lower(p.email), ?1) > 0 OR instr(lower(COALESCE(p.nome, \'\')), ?1) > 0 ORDER BY (a.utente IS NULL), lower(COALESCE(NULLIF(p.nome, \'\'), p.email)), p.id LIMIT ?2 OFFSET ?3').bind(ricerca, CFG.abilitatiPagina + 1, (pagina - 1) * CFG.abilitatiPagina),
+      c.env.DB.prepare('SELECT COUNT(*) AS n FROM abilitati')]);
+    return { persone: r.results.slice(0, CFG.abilitatiPagina).map((p) => Object.assign({ id: p.id, nome: p.nome || '', email: p.email, abilitato: !!p.il || master(c.env, p.email) }, master(c.env, p.email) ? { master: true } : {}, p.il ? { il: p.il, da: p.da || '' } : {})), pagina, altre: r.results.length > CFG.abilitatiPagina, abilitate: n.results[0].n };
+  },
+  /* abilita una persona o le toglie l'abilitazione, solo per il master. Togliere ferma anche la richiesta in corso (ciò che ha consumato fin lì si
+     conta) e non cancella né i consumi né l'attivazione che la persona aveva dato. Un master non si abilita e non si toglie: lo può usare sempre */
+  'assistente.abilita': async (c, id, si) => {
+    const u = await devoMaster(c), p = id && await uno(c.env, 'SELECT id, email FROM profili WHERE id = ?', id); if (!p) throw new Err('assente', 'Persona non trovata');
+    if (master(c.env, p.email)) { if (si) return { id: p.id, abilitato: true, master: true }; throw new Err('valore', 'Chi gestisce la piattaforma può sempre usare l\'assistente'); }
+    if (si) await fai(c.env, 'INSERT INTO abilitati (utente, chi, il) VALUES (?, ?, ?) ON CONFLICT(utente) DO NOTHING', p.id, u.id, ora());
+    else { await fai(c.env, 'DELETE FROM abilitati WHERE utente = ?', p.id); await aiuto(c.env, p.id).fetch('https://assistente/ferma', { method: 'POST' }).catch(() => {}); }
+    return { id: p.id, abilitato: !!si };
   }
 };
 
@@ -1292,7 +1316,7 @@ const FORMA = {
     'legami.crea': 'tttl', 'legami.togli': 'l', 'legami.documento': 't', 'legami.tutti': '', 'legami.nome': 'tt',
     'accessi.avvisi': 't', 'accessi.ignora': 'ttt', 'accessi.invita': 'ttt', 'accessi.chiedi': 't', 'accessi.segna': 't', 'accessi.richieste': 't', 'accessi.rispondi': 'ttt',
     'iris.versioni': 't', 'iris.salvaVersione': 'txtb', 'iris.leggiVersione': 'tt', 'iris.commenti': 't', 'iris.commenta': 'txt', 'iris.aggiornaCommento': 'tto',
-    'assistente.stato': '', 'assistente.ferma': '', 'assistente.consenso': 'b', 'assistente.consumi': 't', 'assistente.imposta': 'o'
+    'assistente.stato': '', 'assistente.ferma': '', 'assistente.consenso': 'b', 'assistente.consumi': 't', 'assistente.imposta': 'o', 'assistente.persone': 'tn', 'assistente.abilita': 'tb'
 };
 const ingresso = (f, a) => Array.from(FORMA[f] || '', (t, i) => TIPI[t](Array.isArray(a) ? a[i] : undefined));
 /* solo in modalità prova una chiamata può chiedere tetti giornalieri suoi (ridotti) e uno spazio suo in cui contarli */
@@ -1404,7 +1428,7 @@ function calcola(b) {
 }
 
 /* ---------------------------------------------------------------------------------------------
-   Assistente: un oggetto per persona. Tiene una richiesta per volta, controlla i tetti subito prima di chiamare Claude e scrive il conto
+   Assistente: un oggetto per persona. Tiene una richiesta per volta, controlla abilitazione e tetti subito prima di chiamare Claude e scrive il conto
    appena la risposta finisce, si interrompe o fallisce. Non conserva nulla: né richieste né contenuti né risposte.
    --------------------------------------------------------------------------------------------- */
 export class Assistente extends DurableObject {
@@ -1414,6 +1438,8 @@ export class Assistente extends DurableObject {
     if (this.occupato) return no('occupato', 'L\'assistente sta già lavorando a una tua richiesta: aspetta che finisca o interrompila');
     this.occupato = true; const ferma = new AbortController(); let tardi = false, chiuso = false, battito, tempo;
     try {
+      /* l'abilitazione si guarda di nuovo qui, a turno preso: tolta un istante prima, la richiesta non parte */
+      if (!(await abilitato(this.env, dati.utente, dati.capo))) { this.occupato = false; return no('abilitazione', NON_ABILITATO); }
       const x = pieno(await impostazioni(this.env), await speso(this.env, dati.utente), dati.capo);
       if (x) { this.occupato = false; return no('tetto', PIENO[x]); }
     } catch (e) { this.occupato = false; throw e; }

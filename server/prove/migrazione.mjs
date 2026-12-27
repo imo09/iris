@@ -1,4 +1,4 @@
-/* nucleo - prova delle migrazioni 0.7, 0.8 e 0.9. Avvio (dalla cartella server, senza server acceso): `node prove/migrazione.mjs`.
+/* nucleo - prova delle migrazioni 0.7, 0.8, 0.9 e 0.9.1. Avvio (dalla cartella server, senza server acceso): `node prove/migrazione.mjs`.
    Crea in una cartella temporanea un database con lo schema della 0.6 (prove/schema-0.6.sql) e dei dati, e prova la migrazione
    migrazioni/0.7.sql nei tre modi in cui si può applicare:
    1. tutta insieme (il file intero): nessun dato perso, struttura uguale a quella di schema.sql da zero, seconda applicazione senza danni;
@@ -133,12 +133,19 @@ try {
     ok(s8 === JSON.stringify(struttura('da-zero8')) && s8 !== forma && completo(G8[0], sql('otto', G8[0].controllo)), '0.8: la struttura è quella dello schema della 0.8 da zero, e il controllo dà il risultato atteso', sql('otto', G8[0].controllo));
     file('otto', 'migrazioni/0.8.sql'); file('otto', 'prove/schema-0.8.sql'); ok(JSON.stringify(struttura('otto')) === s8 && immagine('otto') === prima8, '0.8: ripetuta non cambia nulla, e i dati che c\'erano sono intatti');
     ok(sql('otto', 'INSERT INTO legami (id, tipo, lavagna, oggetto, board, elemento, chi, il) VALUES (\'a\', \'postit\', \'l\', \'o\', \'b\', \'e\', \'u\', \'x\') RETURNING sospeso')[0].sospeso === 0 && fallisce(() => sql('otto', 'INSERT INTO legami (id, tipo, lavagna, oggetto, board, elemento, chi, il) VALUES (\'c\', \'voto\', \'l\', \'o\', \'b\', \'f\', \'u\', \'x\')')), '0.8: un oggetto ha un solo legame');
-    /* dalla 0.8 alla 0.9: di nuovo solo tabelle nuove, con lo stesso risultato di schema.sql da zero */
+    /* dalla 0.8 alla 0.9: di nuovo solo tabelle nuove, con lo stesso risultato dello schema della 0.9 (prove/schema-0.9.sql) da zero */
     const G9 = leggiGruppi('migrazioni/0.9.sql'), ist9 = G9.flatMap((G) => G.istruzioni); copia('otto', 'nove'); const prima9 = immagine('nove');
     ok(G9.length === 1 && G9[0].ripetibile && ist9.length === 4 && ist9.every((x) => /^CREATE (TABLE|(UNIQUE )?INDEX) IF NOT EXISTS /.test(x)) && !completo(G9[0], sql('nove', G9[0].controllo)), '0.9: un solo gruppo, solo tabelle e indici nuovi, e il suo controllo prima dice che manca');
-    file('nove', 'migrazioni/0.9.sql'); file('da-zero', 'schema.sql'); const s9 = JSON.stringify(struttura('nove'));
-    ok(s9 === JSON.stringify(struttura('da-zero')) && s9 !== s8 && completo(G9[0], sql('nove', G9[0].controllo)), '0.9: la struttura è quella di schema.sql da zero, e il controllo dà il risultato atteso', sql('nove', G9[0].controllo));
-    file('nove', 'migrazioni/0.9.sql'); file('nove', 'schema.sql'); ok(JSON.stringify(struttura('nove')) === s9 && immagine('nove') === prima9 && sql('nove', 'SELECT COUNT(*) AS n FROM legami')[0].n === 1, '0.9: ripetuta non cambia nulla, e i dati che c\'erano sono intatti'); }
+    file('nove', 'migrazioni/0.9.sql'); file('da-zero9', 'prove/schema-0.9.sql'); const s9 = JSON.stringify(struttura('nove'));
+    ok(s9 === JSON.stringify(struttura('da-zero9')) && s9 !== s8 && completo(G9[0], sql('nove', G9[0].controllo)), '0.9: la struttura è quella dello schema della 0.9 da zero, e il controllo dà il risultato atteso', sql('nove', G9[0].controllo));
+    file('nove', 'migrazioni/0.9.sql'); file('nove', 'prove/schema-0.9.sql'); ok(JSON.stringify(struttura('nove')) === s9 && immagine('nove') === prima9 && sql('nove', 'SELECT COUNT(*) AS n FROM legami')[0].n === 1, '0.9: ripetuta non cambia nulla, e i dati che c\'erano sono intatti');
+    /* dalla 0.9 all'abilitazione all'assistente (0.9.1): una tabella nuova, con lo stesso risultato di schema.sql da zero. Chi aveva già attivato
+       l'assistente resta con la sua attivazione, ma senza abilitazione: la tabella nasce vuota */
+    sql('nove', 'INSERT INTO consensi (utente, il) VALUES (\'u\', \'x\')'); const G91 = leggiGruppi('migrazioni/0.9.1.sql'), ist91 = G91.flatMap((G) => G.istruzioni), prima91 = immagine('nove');
+    ok(G91.length === 1 && G91[0].ripetibile && ist91.length === 1 && /^CREATE TABLE IF NOT EXISTS abilitati /.test(ist91[0]) && !completo(G91[0], sql('nove', G91[0].controllo)), '0.9.1: un solo gruppo, una sola tabella nuova, e il suo controllo prima dice che manca');
+    file('nove', 'migrazioni/0.9.1.sql'); file('da-zero', 'schema.sql'); const s91 = JSON.stringify(struttura('nove'));
+    ok(s91 === JSON.stringify(struttura('da-zero')) && s91 !== s9 && completo(G91[0], sql('nove', G91[0].controllo)), '0.9.1: la struttura è quella di schema.sql da zero, e il controllo dà il risultato atteso', sql('nove', G91[0].controllo));
+    file('nove', 'migrazioni/0.9.1.sql'); file('nove', 'schema.sql'); ok(JSON.stringify(struttura('nove')) === s91 && immagine('nove') === prima91 && sql('nove', 'SELECT COUNT(*) AS n FROM consensi')[0].n === 1 && sql('nove', 'SELECT COUNT(*) AS n FROM abilitati')[0].n === 0, '0.9.1: ripetuta non cambia nulla, i dati che c\'erano sono intatti e nessuno nasce abilitato'); }
 
   /* 2. a gruppi, come nella procedura: un gruppo, il suo controllo, poi il successivo */
   { copia('base', 'gruppi'); const esiti = [];

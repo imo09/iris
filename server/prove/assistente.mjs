@@ -1,5 +1,6 @@
-/* nucleo - prove dell'assistente (0.9): attivazione, ruoli, misura, risposta, conto, tetti, interruzione, consumi del master. Vuole il server locale
+/* nucleo - prove dell'assistente (0.9): abilitazione da parte del master, attivazione, ruoli, misura, risposta, conto, tetti, interruzione, consumi del master. Vuole il server locale
    acceso, come prove/server.mjs, con il servizio finto (prove/finto-claude.mjs) e MASTER di prova. Uso, dalla cartella server: node prove/assistente.mjs */
+import { readFileSync } from 'node:fs';
 import { conto, domanda, COMPITI, MODELLI } from '../assistente.js';
 const API = process.env.API || 'http://localhost:8787', FINTO = process.env.FINTO || 'http://localhost:8790', MASTER = process.env.MASTER || 'master@esempio.it';
 let passate = 0, fallite = 0;
@@ -42,8 +43,35 @@ await finto('/azzera', {}); await M.rpc('assistente.imposta', { attivo: true, mo
 /* il tetto complessivo conta tutta la piattaforma: si parte da ciò che le corse precedenti hanno lasciato nel database locale */
 const base = (await M.rpc('assistente.consumi', '')).totale.costo; await M.rpc('assistente.imposta', { totale: Math.ceil(base) + 100 });
 
+console.log('Abilitazione');
+const N = await cliente('Nina').entra(), LN = await N.rpc('documenti.crea', 'iris', 'Di Nina'), spesa = async (c) => { const s = await c.rpc('assistente.stato'); return s.giorno.speso + s.mese.speso; };
+const persona = async (c) => (await M.rpc('assistente.persone', c.email, 1)).persone.find((p) => p.id === c.id);
+{ const s = await A.rpc('assistente.stato'), m = await M.rpc('assistente.stato'); ok(s.acceso && s.abilitato === false && m.abilitato === true && m.master === true, 'nessuno nasce abilitato, il master lo è sempre', [s.abilitato, m.abilitato]);
+  const st = []; for (const d of [{ doc: LN.id }, { doc: LN.id, compito: 'iris.riassumi' }, { doc: 'mai' }, { doc: LN.id, compito: 'boh' }, { doc: LN.id, richiesta: 'x'.repeat(4001) }]) st.push(await N.chiedi(d));
+  ok(st.every((r) => r.t === 'errore' && r.codice === 'abilitazione' && /non è abilitato per il tuo conto/.test(r.messaggio)) && !(await finto('/viste')).viste.length && await spesa(N) === 0, 'chi non è abilitato è rifiutato con un errore chiaro, prima di tutto il resto: nulla arriva a Claude e nulla si conta', st.map((r) => r.codice));
+  ok(await N.no('abilitazione', 'assistente.consenso', true) && !(await N.rpc('assistente.stato')).consenso && (await N.rpc('assistente.consenso', false), true), 'chi non è abilitato non attiva; ritirare l\'attivazione si può sempre');
+  ok(await N.no('permesso', 'assistente.abilita', N.id, true) && await N.no('permesso', 'assistente.abilita', A.id, true) && await N.no('permesso', 'assistente.abilita', M.id, false) && await N.no('permesso', 'assistente.persone', '', 1) && await cliente('Nessuno').no('accesso', 'assistente.abilita', N.id, true) && (await N.rpc('assistente.stato')).abilitato === false, 'solo il master abilita: nessuno abilita sé o altri');
+  ok(await M.no('assente', 'assistente.abilita', 'mai-visto', true) && await M.no('assente', 'assistente.abilita', '', true) && await M.no('assente', 'assistente.abilita', null, false), 'persona sconosciuta');
+  const prima = await persona(A), r = await M.rpc('assistente.abilita', A.id, true), dopo = await persona(A); await pausa(20); await M.rpc('assistente.abilita', A.id, true); const ancora = await persona(A);
+  ok(prima && prima.abilitato === false && prima.il === undefined && r.abilitato === true && dopo.abilitato === true && dopo.email === A.email && dopo.da === ((await M.rpc('accesso.utente')).nome || MASTER) && /^\d{4}-\d\d-\d\dT/.test(dopo.il) && ancora.il === dopo.il && (await A.rpc('assistente.stato')).abilitato === true, 'il master abilita una persona: resta scritto chi e quando, e ripetere non cambia nulla', [prima, dopo, ancora]);
+  await Promise.all([B, X].map((c) => M.rpc('assistente.abilita', c.id, true)));
+  const e = await M.rpc('assistente.persone', '-' + seme + '@', 1), io = (await M.rpc('assistente.persone', MASTER, 1)).persone.find((p) => p.id === M.id), tutte = await M.rpc('assistente.persone', '', 1), ord = e.persone.map((p) => p.abilitato);
+  ok(e.persone.length === 4 && ord.join() === 'true,true,true,false' && e.persone[3].id === N.id && e.pagina === 1 && e.altre === false && tutte.abilitate >= 3 && tutte.persone.length <= 8 && Object.keys(e.persone[3]).sort().join() === 'abilitato,email,id,nome', 'elenco per il master: ricerca, prima le persone abilitate, quante sono', [ord, tutte.abilitate]);
+  ok(io && io.master === true && io.abilitato === true && io.il === undefined && (await M.rpc('assistente.abilita', M.id, true)).master === true && await M.no('valore', 'assistente.abilita', M.id, false) && (await M.rpc('assistente.stato')).abilitato === true && (await M.rpc('assistente.persone', MASTER, 1)).persone[0].il === undefined, 'il master non ha bisogno di abilitazione e non la si toglie', io);
+  ok((await M.rpc('assistente.persone', 'x\'; DROP TABLE abilitati; --', 1)).persone.length === 0 && (await M.rpc('assistente.persone', '%', 'due')).pagina === 1 && (await M.rpc('assistente.persone', '', 99999)).persone.length === 0, 'ricerche e pagine strane'); }
+
+console.log('I master si decidono fuori dall\'app');
+{ /* il codice del server: MASTER si legge soltanto dall'ambiente, nessuna funzione lo nomina oltre alle due letture di gestione, il database non lo conosce */
+  const w = readFileSync(new URL('../worker.js', import.meta.url), 'utf8'), sch = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'), wr = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  const forma = /const FORMA = \{([\s\S]*?)\n\};/.exec(w)[1], nomi = Array.from(forma.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)':/g), (x) => x[1]);
+  ok(nomi.length > 80 && nomi.filter((n) => /master/i.test(n)).sort().join() === 'master.documenti,master.registro' && !/env\.MASTER\s*=[^=]|MASTER\s*:/.test(w) && (w.match(/env\.MASTER/g) || []).length === 2, 'nessuna funzione del server aggiunge o cambia un master', nomi.filter((n) => /master/i.test(n)));
+  ok(!/CREATE TABLE IF NOT EXISTS \w*master/i.test(sch) && Array.from(sch.matchAll(/^\s+(\w*master\w*) /gim), (x) => x[1]).join() === 'master' && !/"MASTER"/.test(wr.replace(/^\s*\/\/.*$/gm, '')) && /Segreti da impostare a mano:[^\n]*\n[^\n]*MASTER/.test(wr), 'il database non tiene master (solo il segno nel registro), e MASTER non è tra le variabili in chiaro: è un segreto');
+  const no = []; for (const f of ['master.aggiungi', 'master.imposta', 'master.togli', 'assistente.master', 'profilo.master']) for (const c of [A, M]) if (!(await c.no('assente', f, A.id, true))) no.push(f);
+  await A.rpc('profilo.salva', { master: true, email: MASTER }); await M.rpc('assistente.imposta', { master: A.email, MASTER: A.email }); const io = await A.rpc('accesso.utente');
+  ok(!no.length && io.master === undefined && io.email === A.email && (await A.rpc('assistente.stato')).master === undefined && await A.no('permesso', 'assistente.consumi', '') && !JSON.stringify(await M.rpc('assistente.imposta', {})).includes(A.email), 'dall\'app non si diventa master, nemmeno da abilitati e nemmeno con l\'aiuto di un master', no); }
+
 console.log('Attivazione e ruoli');
-{ const s = await A.rpc('assistente.stato'); ok(s.acceso && !s.consenso && s.modello === 'claude-opus-5-6' && s.modelli.length === 3 && s.giorno.tetto === 1 && s.mese.tetto === 10 && s.pieno === '' && s.master === undefined, 'stato di chi comincia', s); }
+{ const s = await A.rpc('assistente.stato'); ok(s.acceso && s.abilitato === true && !s.consenso && s.modello === 'claude-opus-5-6' && s.modelli.length === 3 && s.giorno.tetto === 1 && s.mese.tetto === 10 && s.pieno === '' && s.master === undefined, 'stato di chi comincia', s); }
 ok((await A.chiedi({ doc: L.id })).codice === 'consenso' && !(await finto('/viste')).viste.length, 'senza attivazione nulla esce dal server'); await Promise.all([A, B, M].map((c) => c.rpc('assistente.consenso', true)));
 ok((await A.rpc('assistente.stato')).consenso, 'attivato');
 { await prepara({ r: { messaggio: 'Fatto', nuovi: [] } }); const r = await A.chiedi({ doc: L.id }), v = (await finto('/viste')).viste; ok(r.t === 'fine' && r.r.messaggio === 'Fatto' && quasi(r.costo, 0.014) && r.righe[0].t === 'battito', 'una richiesta va a buon fine', r);
@@ -73,6 +101,17 @@ console.log('Una per volta, interruzione');
   await prepara({ testo: JSON.stringify({ a: 'x'.repeat(8000) }), ogniMs: 30 }); const altra = A.chiedi({ doc: L.id }); await pausa(500); await A.rpc('assistente.ferma'); await prepara({ r: { messaggio: 'x' } }); ok((await A.chiedi({ doc: L.id })).t === 'fine', 'dopo ferma il turno è libero'); ok((await altra).t === 'errore', 'la richiesta fermata finisce con un errore');
   await A.rpc('assistente.ferma'); ok(true, 'ferma senza richieste in corso non fa nulla'); }
 
+console.log('Abilitazione tolta');
+{ const prima = (await A.rpc('assistente.stato')).giorno.speso, visteP = (await finto('/viste')).viste.length, intP = (await finto('/viste')).interrotte;
+  await prepara({ testo: JSON.stringify({ a: 'x'.repeat(8000) }), ogniMs: 30, entrata: 10000 }); const corsa = A.chiedi({ doc: L.id }); await pausa(600); const r0 = await M.rpc('assistente.abilita', A.id, false), fine = await corsa, s = await A.rpc('assistente.stato');
+  ok(r0.abilitato === false && fine.t === 'errore' && s.abilitato === false && s.giorno.speso - prima > 0.04 && (await finto('/viste')).interrotte === intP + 1, 'togliere l\'abilitazione ferma la richiesta in corso, e ciò che ha consumato si conta', [fine.codice, s.giorno.speso - prima]);
+  const v1 = (await finto('/viste')).viste.length, r = await A.chiedi({ doc: L.id }), r2 = await A.chiedi({ doc: L.id, compito: 'iris.riassumi' }), s2 = await A.rpc('assistente.stato');
+  ok(v1 === visteP + 1 && r.codice === 'abilitazione' && r2.codice === 'abilitazione' && (await finto('/viste')).viste.length === v1 && s2.giorno.speso === s.giorno.speso && s2.consenso === true, 'da quel momento ogni richiesta è rifiutata, senza chiamate e senza costi; l\'attivazione data resta', [r.codice, r2.codice]);
+  const c = await M.rpc('assistente.consumi', ''), a = c.persone.find((p) => p.id === A.id), p = await persona(A);
+  ok(a && quasi(a.costo, s.mese.speso) && a.richieste > 5 && p.abilitato === false && p.il === undefined && p.da === undefined, 'i consumi di chi non è più abilitato restano nella pagina del master', [a, p]);
+  await prepara({ r: { titolo: '', punti: [] } }); ok((await B.chiedi({ doc: L.id, compito: 'iris.riassumi' })).t === 'fine', 'gli altri abilitati continuano');
+  await M.rpc('assistente.abilita', A.id, true); await prepara({ r: { messaggio: 'di nuovo' } }); ok((await A.chiedi({ doc: L.id })).r.messaggio === 'di nuovo', 'riabilitata, riparte senza attivare di nuovo'); }
+
 console.log('Tetti');
 { await prepara({ r: { messaggio: 'cara' }, uscita: 60000 }); ok((await A.chiedi({ doc: L.id })).t === 'fine', 'la richiesta che supera il tetto si conclude'); const r = await A.chiedi({ doc: L.id }), s = await A.rpc('assistente.stato'); ok(r.codice === 'tetto' && /oggi/.test(r.messaggio) && s.pieno === 'giorno', 'tetto del giorno', [r, s]);
   await M.rpc('assistente.imposta', { giorno: 50, mese: 1 }); const r2 = await A.chiedi({ doc: L.id }); ok(r2.codice === 'tetto' && /tuo tetto di spesa del mese/.test(r2.messaggio), 'tetto del mese', r2); await M.rpc('assistente.imposta', { mese: 50 }); await prepara({ r: { messaggio: 'x' } }); ok((await A.chiedi({ doc: L.id })).t === 'fine', 'un tetto alzato vale subito');
@@ -89,8 +128,9 @@ console.log('Consumi e impostazioni');
 
 console.log('Conto eliminato');
 { /* con una richiesta in corso: si ferma, e il suo conto finisce tra quelli senza nome */
-  const E = await cliente('Eva').entra(), D = await E.rpc('documenti.crea', 'iris', 'Eva'), senza = (c) => (c.persone.find((p) => p.id === '') || { costo: 0 }).costo; await E.rpc('assistente.consenso', true); const prima = await M.rpc('assistente.consumi', '');
+  const E = await cliente('Eva').entra(), D = await E.rpc('documenti.crea', 'iris', 'Eva'), senza = (c) => (c.persone.find((p) => p.id === '') || { costo: 0 }).costo; await M.rpc('assistente.abilita', E.id, true); await E.rpc('assistente.consenso', true); const prima = await M.rpc('assistente.consumi', '');
   await prepara({ testo: JSON.stringify({ a: 'x'.repeat(8000) }), ogniMs: 30, entrata: 10000 }); const corsa = E.chiedi({ doc: D.id }).catch(() => null); await pausa(600); await E.rpc('profilo.elimina', E.email); await corsa; const c = await M.rpc('assistente.consumi', ''); ok(!c.persone.some((p) => p.id === E.id) && senza(c) > senza(prima) && c.totale.costo > prima.totale.costo, 'richiesta in corso: fermata, contata e senza nome', [senza(prima), senza(c)]); }
-{ await A.rpc('assistente.consenso', false); ok((await A.chiedi({ doc: L.id })).codice === 'consenso', 'disattivato'); const prima = await M.rpc('assistente.consumi', ''); await A.rpc('profilo.elimina', A.email); const c = await M.rpc('assistente.consumi', ''); ok(!c.persone.some((p) => p.id === A.id) && c.persone.some((p) => p.id === '' && p.nome === 'Conti eliminati') && quasi(c.totale.costo, prima.totale.costo), 'i consumi restano nei totali, senza la persona'); }
+{ await A.rpc('assistente.consenso', false); ok((await A.chiedi({ doc: L.id })).codice === 'consenso', 'disattivato'); const prima = await M.rpc('assistente.consumi', ''), quante = (await M.rpc('assistente.persone', '', 1)).abilitate; await A.rpc('profilo.elimina', A.email); const c = await M.rpc('assistente.consumi', '');
+  ok((await M.rpc('assistente.persone', '', 1)).abilitate === quante - 1 && !(await M.rpc('assistente.persone', A.email, 1)).persone.length && await M.no('assente', 'assistente.abilita', A.id, true), 'con il conto se ne va anche la sua abilitazione'); ok(!c.persone.some((p) => p.id === A.id) && c.persone.some((p) => p.id === '' && p.nome === 'Conti eliminati') && quasi(c.totale.costo, prima.totale.costo), 'i consumi restano nei totali, senza la persona'); }
 await M.rpc('assistente.imposta', { modello: 'claude-opus-5-6', giorno: 1, mese: 10, totale: 80 });
 console.log(passate + ' passate, ' + fallite + ' fallite'); process.exit(fallite ? 1 : 0);
