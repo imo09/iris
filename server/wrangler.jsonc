@@ -27,13 +27,13 @@
   "vars": {
     "MITTENTE": "noreply@nautargo.com",
     "NOME_MITTENTE": "nautargo",
-    "GIURISDIZIONE": "eu",
-    // master: indirizzi email di chi gestisce la piattaforma, separati da virgola. Vuota: nessuno è master
-    "MASTER": ""
+    "GIURISDIZIONE": "eu"
+    // MASTER non sta qui: è un segreto del Worker (vedi sotto). Scritta anche qui, la pubblicazione entrerebbe in conflitto con il segreto
   },
   "observability": { "enabled": true, "logs": { "invocation_logs": false } }
-  // Segreti da impostare a mano: BREVO_API_KEY (chiave API di Brevo per l'invio dei codici) e ANTHROPIC_API_KEY (chiave delle API di Claude
-  // per l'assistente: senza, l'assistente resta spento).
+  // Segreti da impostare a mano: BREVO_API_KEY (chiave API di Brevo per l'invio dei codici), ANTHROPIC_API_KEY (chiave delle API di Claude
+  // per l'assistente: senza, l'assistente resta spento) e MASTER (indirizzi email di chi gestisce la piattaforma, separati da virgola:
+  // assente o vuoto, nessuno è master). I master si decidono solo così: nessuna funzione e nessuna schermata li aggiunge o li cambia.
   // Solo in locale, nel file .dev.vars: EMAIL_PROVA=1 (il codice torna nella risposta, l'email non parte)
   // ORIGINI=http://localhost:8123,http://localhost:8124 (origini ammesse oltre a quelle di produzione)
   // GIURISDIZIONE=no (il vincolo di giurisdizione non esiste nel simulatore locale)
