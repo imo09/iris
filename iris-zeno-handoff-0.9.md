@@ -1,6 +1,6 @@
 # iris + zeno - handoff 0.9 (26/12/2026)
 
-Piano di riferimento: `iris-zeno-piano-0.7.md`, sezione sull'assistente (0.9, passi IA0-IA4). La 0.9 comprende la 0.8 (`iris-zeno-handoff-0.8.md`), nessuna delle due è ancora pubblicata. Rami di lavoro: `claude/ecstatic-galileo-0lwxnb` in iris e in zeno.
+Piano di riferimento: `iris-zeno-piano-0.7.md`, sezione sull'assistente (0.9, passi IA0-IA4). La 0.9 comprende la 0.8 (`iris-zeno-handoff-0.8.md`), pubblicate insieme il 27/12/2026. Rami di lavoro: `claude/ecstatic-galileo-0lwxnb` in iris e in zeno.
 
 ## Fatto
 
@@ -51,7 +51,9 @@ Accettato: chi elimina il conto e si registra di nuovo riparte con il tetto pers
 
 ## Pubblicazione
 
-Non ancora fatta. Ordine: `server/migrazioni/0.8.sql`, `server/migrazioni/0.9.sql` (di sole aggiunte, con il controllo in fondo a ogni procedura del README), Worker, unione dei rami in `main`, segreto `ANTHROPIC_API_KEY`. Finché manca il segreto l'assistente non compare; il resto della versione funziona. Va decisa anche la variabile `MASTER`: senza, nessuno vede i consumi e nessuno riceve gli avvisi di spesa.
+Fatta il 27/12/2026 insieme alla 0.8, nell'ordine: `server/migrazioni/0.8.sql` (controllo `n = 10`), `server/migrazioni/0.9.sql` (controllo `n = 4`), Worker con `npx wrangler deploy`, unione dei rami in `main`. In `wrangler.jsonc` c'è ora `preview_urls` a `false`: senza, `wrangler deploy` riaccende gli indirizzi di anteprima.
+
+Restano due impostazioni. Il segreto `ANTHROPIC_API_KEY`: finché manca l'assistente non compare; il resto della versione funziona. La variabile `MASTER`, vuota: senza, nessuno vede i consumi, cambia i tetti o riceve gli avvisi di spesa.
 
 ## Non verificato
 

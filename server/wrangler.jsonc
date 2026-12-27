@@ -4,6 +4,8 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
+  // niente indirizzi di anteprima: il server risponde da un indirizzo solo
+  "preview_urls": false,
   "d1_databases": [
     { "binding": "DB", "database_name": "nucleo", "database_id": "350bacfc-ed05-4da9-9191-e972ffc051c3" }
   ],
