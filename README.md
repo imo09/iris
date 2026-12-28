@@ -16,8 +16,9 @@ Lavagna collaborativa di nautargo, PWA statica pubblicata con GitHub Pages su `i
 3. **Azioni**: le cose da fare scritte sulla lavagna diventano attività in zeno. Con "Tieni collegati" nasce il riquadro "Azioni" con un post-it per attività.
 4. **Voce**: la richiesta si può dettare e correggere prima di mandarla.
 5. **Consumi**: tetti di spesa per persona e per tutti, modello iniziale, interruttore e consumi in "Gestione piattaforma".
+6. **Chi può usarlo**: il master sempre; ogni altra persona solo dopo che il master l'ha abilitata, dalla stessa pagina.
 
-Il pannello è `nucleo/assistente.js`, uguale nelle due app; `js/assistente.js` legge la lavagna, controlla la proposta e calcola le posizioni. Sono file su richiesta: arrivano alla prima apertura. L'assistente c'è solo con il server, se il master lo tiene acceso e se il server ha la chiave delle API.
+Il pannello è `nucleo/assistente.js`, uguale nelle due app; `js/assistente.js` legge la lavagna, controlla la proposta e calcola le posizioni. Sono file su richiesta: arrivano alla prima apertura. L'assistente c'è solo con il server, se il master lo tiene acceso e se il server ha la chiave delle API. Lo vede e lo usa il master, e chi il master ha abilitato da "Gestione piattaforma", scheda "Assistente": per tutti gli altri il pulsante non c'è e il server rifiuta ogni richiesta.
 
 ## Novità della 0.8
 

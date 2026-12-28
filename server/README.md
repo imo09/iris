@@ -5,7 +5,7 @@ Server su Cloudflare usato dalle due app quando `N.CONFIG.api` è valorizzato (`
 ## Com'è fatto
 
 1. **Worker `nucleo`** (`worker.js`): accesso con password o con codice via email, sessioni e dispositivi, lasciapassare tra le app, documenti, ruoli e condivisione, inviti via email, lettura con il link, registro, gestione della piattaforma, rubrica, assistente. Indirizzo: `https://nucleo.nautargo.workers.dev`.
-2. **Database D1 `nucleo`** (`schema.sql`, migrazioni in `migrazioni/`), giurisdizione UE: profili, codici, tentativi di password, sessioni, lasciapassare, connessioni aperte, documenti, membri, inviti, invii degli inviti, registro, documenti eliminati dal master, contatti, schede dei file, viste di zeno, contatori, consumi e attivazioni dell'assistente.
+2. **Database D1 `nucleo`** (`schema.sql`, migrazioni in `migrazioni/`), giurisdizione UE: profili, codici, tentativi di password, sessioni, lasciapassare, connessioni aperte, documenti, membri, inviti, invii degli inviti, registro, documenti eliminati dal master, contatti, schede dei file, viste di zeno, contatori, consumi, attivazioni e abilitazioni dell'assistente.
 3. **Oggetto `Documento`** (Durable Object con SQLite, giurisdizione UE), uno per documento: board di zeno, lavagna di iris (aggiornamenti Yjs), versioni, commenti, file, connessioni in tempo reale.
 4. **Oggetto `Assistente`** (Durable Object senza dati), uno per persona: tiene una richiesta per volta e parla con le API di Claude. Vedi "Assistente".
 5. **Email**: codice di accesso, avviso di cambio password, invito e avviso di spesa partono con l'API di Brevo dal mittente `noreply@nautargo.com`. I modelli sono in `docs/email/` (gli stessi testi sono in `worker.js`).
@@ -61,7 +61,7 @@ I valori sono `lettore`, `editor`, `admin`, in ordine crescente. Il titolare è 
 
 ## Master (gestione della piattaforma)
 
-1. I master sono gli indirizzi email della variabile `MASTER` (separati da virgola; vuota: nessuno). Non è scritto nel database: nessuna funzione può darlo o toglierlo. Il profilo proprio del master (risposte di accesso, `accesso.utente`, `profilo.salva`) porta `master: true`.
+1. I master sono gli indirizzi email di `MASTER` (separati da virgola; assente o vuota: nessuno). In produzione è un segreto del Worker, in locale una riga di `.dev.vars`: i master si decidono solo lì, fuori dall'app. Non è scritto nel database: nessuna funzione e nessuna schermata può darlo, toglierlo o cambiarlo (lo fissano `prove/assistente.mjs` e `prove/revisione.mjs`). Il profilo proprio del master (risposte di accesso, `accesso.utente`, `profilo.salva`) porta `master: true`.
 2. `master.documenti(ricerca, pagina)`: `{ documenti: [{ id, titolo, app, titolare: { utente, nome, email }, persone, modificato, eliminato }], pagina, altre }`, 50 per pagina (la prima è la 1), ricerca su titolo ed email o nome del titolare. Solo dati di gestione, mai il contenuto.
 3. Le funzioni `condivisione.*` lo trattano come titolare anche se non è membro (vede le persone con le email, cambia i ruoli, toglie, cede, gestisce link e lettura); può eliminare per sempre un documento che è nel cestino. Nemmeno lui cambia il ruolo del titolare o lo toglie: il titolare si cambia cedendo.
 4. **Per aprire un contenuto deve aggiungersi** con `condivisione.invita(doc, <la propria email>, ruolo)`: nessuna email parte. Finché non lo fa, `documenti.apri`, le funzioni del contenuto e il tempo reale gli rispondono `permesso`, e il documento non è nel suo elenco. Una volta aggiunto, sul contenuto vale il ruolo con cui si è aggiunto.
@@ -73,14 +73,17 @@ I valori sono `lettore`, `editor`, `admin`, in ordine crescente. Il titolare è 
 
 ## Assistente
 
-1. **Richiesta**: `POST /assistente` con `{ app, tab, doc, compito, modello, richiesta, contenuto, oggi }`. Il Worker controlla sessione, ruolo (Editor per le proposte, Lettore per i riassunti, mai l'ospite), attivazione e misura, poi passa all'oggetto `Assistente` della persona. Compiti, istruzioni e forma delle risposte stanno in `assistente.js`.
+1. **Richiesta**: `POST /assistente` con `{ app, tab, doc, compito, modello, richiesta, contenuto, oggi }`. Il Worker controlla sessione, abilitazione, ruolo (Editor per le proposte, Lettore per i riassunti, mai l'ospite), attivazione e misura, poi passa all'oggetto `Assistente` della persona. Compiti, istruzioni e forma delle risposte stanno in `assistente.js`.
 2. **Risposta**: righe JSON mentre Claude lavora: `{ t: 'battito' }`, `{ t: 'avanti', n }`, e in fondo `{ t: 'fine', r, costo }` oppure `{ t: 'errore', codice, messaggio }`. Il documento non lo tocca il server: la risposta è una proposta che l'app controlla e che la persona applica.
 3. **Contenuto come dato**: il documento viaggia dentro un marcatore che il suo testo non può chiudere, con l'istruzione di non prendere ordini da ciò che vi è scritto; la risposta ha una forma fissa e può indicare solo oggetti di quel documento.
 4. **Interruzione**: chiudere la connessione, o `assistente.ferma()`, ferma anche Claude; ciò che si è consumato si conta lo stesso. Una richiesta dura al massimo 4 minuti.
 5. **Conto e tetti**: dai token che l'API dichiara per ogni risposta, al prezzo di ogni modello. Valori di partenza: 1,00 USD al giorno e 10,00 USD al mese per persona, 80,00 USD al mese per tutti. I tetti si controllano prima di partire: l'ultima richiesta può superarli di poco. Il master non ha tetti, ma la sua spesa conta nel totale; a 50, 80 e 100 per cento riceve un'email.
 6. **Riserva**: con Opus e Sonnet, se i controlli di sicurezza del modello rifiutano una richiesta, l'API la ripete da sola con un altro modello adatto (`fallbacks: 'default'`). Con Haiku non c'è.
-7. **Che cosa resta**: `uso` (contatori per giorno, persona, app e modello, 400 giorni), `consensi` (chi ha attivato, e quando), `impostazioni`. Mai il testo.
+7. **Che cosa resta**: `uso` (contatori per giorno, persona, app e modello, 400 giorni), `consensi` (chi ha attivato, e quando), `abilitati` (chi è abilitato, da quale master e quando), `impostazioni`. Mai il testo.
 8. **Prezzi e modelli**: in `MODELLI`, dentro `assistente.js`. Se cambiano i listini vanno aggiornati lì.
+9. **Chi può usarlo**: il master sempre, senza righe nel database; ogni altra persona solo se un master l'ha abilitata (tabella `abilitati`). A chi non lo è, `POST /assistente` e `assistente.consenso(true)` rispondono `abilitazione` ("L'assistente non è abilitato per il tuo conto: lo abilita chi gestisce la piattaforma"): il controllo viene subito dopo la sessione, prima del documento, di Claude e di ogni conto, e l'oggetto `Assistente` lo ripete a turno preso, subito prima di chiamare Claude. `assistente.stato()` porta `abilitato`; le app mostrano il pulsante solo se è vero.
+10. **Funzioni del master** (`permesso` per gli altri): `assistente.consumi(mese)`, `assistente.imposta(dati)`, `assistente.persone(ricerca, pagina)` e `assistente.abilita(persona, sì o no)`. `assistente.persone` risponde `{ persone: [{ id, nome, email, abilitato, master?, il?, da? }], pagina, altre, abilitate }`: 8 per pagina, prima le persone abilitate, ricerca su nome ed email; `il` e `da` dicono quando e da chi, `master` segna chi lo è per configurazione. `assistente.abilita` risponde `{ id, abilitato }`; persona sconosciuta: `assente`; togliere un master: `valore`. Abilitare due volte non cambia nulla.
+11. **Abilitazione tolta**: la richiesta in corso della persona si ferma (ciò che ha consumato si conta) e le successive sono rifiutate. Non si cancellano né i consumi né l'attivazione: riabilitata, la persona riparte senza attivare di nuovo. Con l'eliminazione del conto la riga sparisce. Abilitare e togliere non passano dal registro del master, che è per documento: di chi è abilitato resta scritto da chi e quando.
 
 ## Altre regole
 
@@ -129,9 +132,10 @@ Le chiamate sono `POST /rpc` con `{ f, a, app, tab }` e `Authorization: Bearer <
 ## Configurazione
 
 1. **Segreto `BREVO_API_KEY`**: chiave API di Brevo. Finché manca, la richiesta del codice risponde "L'invio delle email non è ancora configurato" e gli inviti nascono senza email (`inviata` falso). Si imposta dal pannello di Cloudflare (Worker `nucleo`, Impostazioni, Variabili e segreti) oppure con `npx wrangler secret put BREVO_API_KEY`.
-2. **Variabili** (in `wrangler.jsonc`): `MITTENTE`, `NOME_MITTENTE`, `GIURISDIZIONE` (`eu`), `MASTER` (indirizzi dei master separati da virgola; vuota finché non vengono comunicati). Nello stesso file i freni (`ratelimits`): `FRENO_CODICI`, `FRENO_ACCESSO`, `FRENO`, `FRENO_ENTRA` (prove di password), `FRENO_PASSA` (lasciapassare); e la sveglia della pulizia (`triggers.crons`, al minuto 23 di ogni ora).
+2. **Variabili** (in `wrangler.jsonc`): `MITTENTE`, `NOME_MITTENTE`, `GIURISDIZIONE` (`eu`). Nello stesso file i freni (`ratelimits`): `FRENO_CODICI`, `FRENO_ACCESSO`, `FRENO`, `FRENO_ENTRA` (prove di password), `FRENO_PASSA` (lasciapassare); e la sveglia della pulizia (`triggers.crons`, al minuto 23 di ogni ora).
 3. **Segreto `ANTHROPIC_API_KEY`**: chiave delle API di Claude, dalla Console di Anthropic, con credito disponibile. Finché manca l'assistente non compare in nessuna app. Si imposta come `BREVO_API_KEY`: `npx wrangler secret put ANTHROPIC_API_KEY`. Conviene mettere un limite di spesa mensile anche nella Console. Opus 5.6 richiede che l'organizzazione accetti la conservazione dei dati per 30 giorni.
-4. **Dominio del mittente**: `nautargo.com` va autenticato in Brevo con i record DNS che Brevo indica (DKIM, codice Brevo, DMARC).
+4. **Segreto `MASTER`**: indirizzi email dei master, separati da virgola (maiuscole e spazi non contano). Si imposta come gli altri segreti: `npx wrangler secret put MASTER`. Non va scritto tra le variabili di `wrangler.jsonc`: una variabile e un segreto con lo stesso nome fanno fallire la pubblicazione. Finché manca o è vuoto nessuno è master: nessuno vede "Gestione piattaforma", cambia i tetti, riceve gli avvisi di spesa o abilita qualcuno all'assistente, che quindi resta chiuso per tutti.
+5. **Dominio del mittente**: `nautargo.com` va autenticato in Brevo con i record DNS che Brevo indica (DKIM, codice Brevo, DMARC).
 
 ## Sviluppo in locale
 
@@ -157,10 +161,10 @@ Le chiamate sono `POST /rpc` con `{ f, a, app, tab }` e `Authorization: Bearer <
 Cinque batterie, da lanciare da questa cartella. Le prime due vogliono il server locale acceso e vanno lanciate nelle due configurazioni, con il master di prova in `.dev.vars` e con la variabile `MASTER` vuota (provano cose diverse). Si possono rilanciare quante volte si vuole: gli indirizzi fissi dei master contano codici e inviti in uno spazio proprio di ogni lancio. `npm run prova` le lancia tutte.
 
 1. `node prove/server.mjs`: 431 controlli con il master di prova, 393 con `MASTER` vuota. Coprono accesso con codice e password, blocco, accessi contemporanei, sessioni e dispositivi, lasciapassare, ruoli e ogni loro divieto, cessione, inviti via email e loro limiti, testi dell'email d'invito, lettura con il link e riservatezza dell'ospite, tempo reale (sessioni chiuse su 130 documenti, ricontrollo periodico, cestino, saluto), commenti, registro, master (link senza codice, ingressi, traccia delle eliminazioni), tipi in ingresso, tetti giornalieri delle email, pulizia regolare, file, zeno, iris, dati ostili, eliminazione del conto (anche con molti documenti), sessioni aperte dalla 0.6, link di accesso. Alcuni controlli leggono e scrivono il database locale con wrangler e chiamano la sveglia della pulizia. Dura circa 2 minuti.
-2. `node prove/revisione.mjs`: le prove della revisione di accesso e riservatezza, 160 controlli in 8 aree con il master di prova, 148 con `MASTER` vuota. Con `LOG_SERVER=<file con l'uscita di wrangler dev>` controlla anche che nei log non finiscano segreti, indirizzi o errori non gestiti; `SOLO=1,4` lancia solo alcune aree. Dura circa 5 minuti.
+2. `node prove/revisione.mjs`: le prove della revisione di accesso e riservatezza, 161 controlli in 8 aree con il master di prova, 149 con `MASTER` vuota. Con `LOG_SERVER=<file con l'uscita di wrangler dev>` controlla anche che nei log non finiscano segreti, indirizzi o errori non gestiti; `SOLO=1,4` lancia solo alcune aree. Dura circa 5 minuti.
 3. `node prove/legami.mjs`: collegamenti tra iris e zeno, schede vive, avvisi e richieste di accesso (55 prove).
-4. `node prove/migrazione.mjs` (anche a server spento): 32 controlli sulle migrazioni 0.7, 0.8 e 0.9. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati e applica la migrazione tutta insieme, a gruppi e un'istruzione alla volta con un'interruzione dopo ciascuna (28 punti): in ogni punto il Worker della 0.6 continua a leggere e scrivere, i controlli scritti nel file dicono che cosa manca e la ripresa porta alla struttura di `schema.sql` con i dati intatti. Dura circa 4 minuti.
-5. `node prove/assistente.mjs`: assistente, con il servizio finto acceso (`node prove/finto-claude.mjs`): attivazione, ruoli, conto, tetti, interruzione, consumi del master (62 controlli). Senza `MASTER` di prova non parte.
+4. `node prove/migrazione.mjs` (anche a server spento): 35 controlli sulle migrazioni 0.7, 0.8, 0.9 e 0.9.1. Crea in una cartella temporanea un database della 0.6 (`prove/schema-0.6.sql`) con dei dati e applica la migrazione tutta insieme, a gruppi e un'istruzione alla volta con un'interruzione dopo ciascuna (28 punti): in ogni punto il Worker della 0.6 continua a leggere e scrivere, i controlli scritti nel file dicono che cosa manca e la ripresa porta alla struttura di `schema.sql` con i dati intatti. Dura circa 4 minuti.
+5. `node prove/assistente.mjs`: assistente, con il servizio finto acceso (`node prove/finto-claude.mjs`): abilitazione da parte del master (e nessuna via per diventare master), attivazione, ruoli, conto, tetti, interruzione, consumi del master (80 controlli). Senza `MASTER` di prova non parte.
 6. `node prove/nuvola.js` (dalla radice di iris e di zeno): le app nel browser, con due utenti, contro il server locale.
 
 ## Pubblicazione
@@ -175,6 +179,16 @@ Aggiornamenti dello schema su un database già creato:
 3. Versione 0.8: `migrazioni/0.8.sql`, **prima** di pubblicare il Worker della 0.8.
 
 4. Versione 0.9: `migrazioni/0.9.sql`, **prima** di pubblicare il Worker della 0.9.
+
+5. Abilitazione all'assistente (0.9.1): `migrazioni/0.9.1.sql`, **prima** di pubblicare il Worker che la usa.
+
+### Migrazione 0.9.1 su un database remoto
+
+Un solo gruppo: la tabella `abilitati`, nessuna tabella esistente toccata. È ripetibile e il Worker di prima continua a funzionare prima, durante e dopo.
+
+1. Applica `migrazioni/0.9.1.sql`. Controllo: la query scritta nel file deve dare `n = 1`.
+2. Controlla che il segreto `MASTER` ci sia (`npx wrangler secret list`) e che `wrangler.jsonc` non abbia `MASTER` tra le variabili.
+3. Pubblica il Worker, poi le app. Da quel momento l'assistente lo vedono solo i master: ogni altra persona va abilitata da "Gestione piattaforma", scheda "Assistente". Chi lo aveva già attivato conserva attivazione e consumi, ma non lo usa finché non è abilitato.
 
 ### Migrazione 0.9 su un database remoto
 

@@ -55,6 +55,19 @@ Fatta il 27/12/2026 insieme alla 0.8, nell'ordine: `server/migrazioni/0.8.sql` (
 
 Restano due impostazioni. Il segreto `ANTHROPIC_API_KEY`: finché manca l'assistente non compare; il resto della versione funziona. La variabile `MASTER`, vuota: senza, nessuno vede i consumi, cambia i tetti o riceve gli avvisi di spesa.
 
+## Abilitazione all'assistente (27/12/2026)
+
+Modifica dentro la 0.9, dopo la pubblicazione. Ramo `claude/stoic-galileo-7bjpi0` in iris e in zeno, non ancora pubblicata.
+
+1. **Regola**: il master usa l'assistente in partenza. Ogni altra persona solo dopo che un master l'ha abilitata, e finché non le toglie l'abilitazione. L'attivazione con l'avviso di riservatezza resta, per tutti gli abilitati e per il master.
+2. **Server**: tabella `abilitati` (persona, chi l'ha abilitata, quando); i master non hanno una riga. `assistente.stato` porta `abilitato`. `POST /assistente` e `assistente.consenso(true)` rispondono `abilitazione` a chi non lo è: il controllo viene prima del documento, di Claude e del conto, e l'oggetto `Assistente` lo ripete a turno preso. Per il master: `assistente.persone(ricerca, pagina)` e `assistente.abilita(persona, sì o no)`.
+3. **Togliere l'abilitazione** ferma anche la richiesta in corso (ciò che ha consumato si conta) e rifiuta le successive. Consumi e attivazione restano; eliminando il conto la riga sparisce.
+4. **App**: senza abilitazione il pulsante "Assistente" non c'è; il pannello, se era già aperto, dice che serve l'abilitazione. In "Gestione piattaforma", scheda "Assistente", sopra i consumi c'è "Chi può usarlo": ricerca per nome o email, un interruttore per persona, stato a vista. Chi viene abilitato vede il pulsante alla prossima apertura della pagina.
+5. **Master**: si decidono solo fuori dall'app. `MASTER` in produzione è un segreto del Worker e non sta più tra le variabili di `wrangler.jsonc` (scritta in tutti e due i posti, la pubblicazione fallirebbe). Nessuna funzione e nessuna schermata li aggiunge o li cambia: lo fissano `server/prove/assistente.mjs` e `server/prove/revisione.mjs`.
+6. **Registro**: abilitare e togliere non sono azioni su un documento, quindi non vanno nel registro del master, che è per documento. Resta scritto chi ha abilitato e quando; di un'abilitazione tolta non resta traccia.
+7. **Pubblicazione**, nell'ordine: `server/migrazioni/0.9.1.sql` (controllo `n = 1`), Worker, app. Dopo la pubblicazione nessuno, tranne i master, vede più l'assistente finché non viene abilitato: chi lo aveva già attivato conserva attivazione e consumi.
+8. **Prove**: server `server.mjs` 431 su 431, `revisione.mjs` 161 su 161 (con `LOG_SERVER`), `legami.mjs` 55 su 55, `migrazione.mjs` 35 su 35, `assistente.mjs` 80 su 80; con `MASTER` assente `server.mjs` 393 su 393 e `revisione.mjs` 147 su 147 (senza `LOG_SERVER`, che ne aggiunge due). iris: `assistente` 27 su 27, `guscio` 75 su 75, `fumo` 71 su 71, `nuvola` 57 su 57, `legami` 15 su 15, `controlli` e `contrasti` a posto. zeno: `guscio` 75 su 75, `fumo` 60 su 60, `nuvola` 28 su 28, `contrasti` a posto.
+
 ## Non verificato
 
 1. **Claude vero**: tutte le prove usano un servizio finto. Mancano una prova con la chiave vera (qualità delle proposte, tempi, costo dichiarato) e una con un rifiuto e la sua riserva.
