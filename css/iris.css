@@ -308,3 +308,10 @@ a.zs:hover, button.zs:hover { background: #24394A; } .zs.via { background: rgba(
 .zsc-r { display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 8px; border-radius: 6px; text-align: left; cursor: pointer; color: var(--fg); font: inherit; } .zsc-r:hover, .zsc-r:focus-visible { background: var(--hover); } .zsc-r .ico { width: 18px; height: 18px; flex: 0 0 auto; color: var(--muted); }
 .da-zeno .mk { width: 16px; height: 16px; vertical-align: -3px; }
 @media (max-width: 720px) { .con-striscia .azlav { top: 46px; } .con-striscia .pann { top: auto; } .con-striscia .segui-pill { top: 124px; } }
+
+/* schermata di avvio: due post-it portati da due cursori si toccano e la zona comune si accende (strati in js/scena.js) */
+.av-m .t { animation: avm .35s .78s both; } .av-m .cur { animation: avf 1.15s linear both; }
+.av-m .a, .av-m .b { animation: posa .95s cubic-bezier(.45, .05, .2, 1) both; } .av-m .a { --d: translate(-46%, 14%) rotate(-7deg); } .av-m .b { --d: translate(46%, -16%) rotate(6deg); }
+.av-m .p { animation: accende .32s .86s cubic-bezier(.2, .75, .2, 1) both; } .av-m .sa, .av-m .sb, .av-m .o { animation: avc .3s .98s both; }
+@keyframes posa { 0% { opacity: 0; transform: var(--d) scale(.8); } 22% { opacity: 1; transform: var(--d); } 38% { transform: var(--d); } 100% { opacity: 1; transform: none; } }
+@keyframes accende { from { opacity: 0; transform: scale(.35); } }
