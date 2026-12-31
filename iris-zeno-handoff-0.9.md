@@ -80,7 +80,15 @@ Modifica dentro la 0.9, dopo la pubblicazione. Ramo `claude/stoic-galileo-7bjpi0
 Modifica dentro la 0.9, solo grafica: il numero di versione resta uguale, cambia il `build`.
 
 1. **Disegno**: il segno occupa tutta la piastrella. In iris due quadrati con la zona comune chiara, in zeno una Z con la diagonale chiara. Stessi colori nelle due app: Ottone `#F2A64B`, Verderame `#58B9A8`, Crema `#FFF4DE`, Inchiostro `#0E1D2A`.
-2. **Due versioni**: in rilievo (`img/marchio.svg`) per schermata di avvio, caricamento, accesso e icone installate; piatta (`img/favicon.svg`) per la scheda del browser e per le misure fino a 32 px.
-3. **Nel codice**: i tracciati piatti delle due app stanno solo in `nucleo/insieme.js`; `Insieme.logo(app)` è il marchio della barra, `Insieme.marchio(app)` quello piccolo dei collegamenti. La schermata di avvio legge `marchio` da `versione.js`.
+2. **Due versioni**: in rilievo (`img/marchio.svg`) per caricamento, accesso e icone installate; piatta (`img/favicon.svg`) per la scheda del browser e per le misure fino a 32 px.
+3. **Nel codice**: i tracciati piatti delle due app stanno solo in `nucleo/insieme.js`; `Insieme.logo(app)` è il marchio della barra, `Insieme.marchio(app)` quello piccolo dei collegamenti.
 4. **Icone PNG**: si rigenerano con `node prove/icone.js` dalla radice (per zeno: `node ../iris/prove/icone.js` dalla radice di zeno). `img/maskable.svg` è il marchio in rilievo a tutto campo, senza angoli: serve per Android e iPhone, che li tagliano da soli.
 5. **Modello "Trattative"** (build 20261231-2): creato l'ultimo giorno del mese apriva il calendario vuoto, perché le date di esempio cadevano tutte nel mese dopo. Ora il primo contatto di esempio è oggi.
+
+## Schermata di avvio animata (31/12/2026, build 20261231-3)
+
+1. **Scena**: in iris due post-it, portati da due cursori, si toccano e la zona comune si accende. In zeno tre righe entrano, si compattano e la diagonale le attraversa. Dura 1,70 secondi; la schermata "a tempo" ne resta 2,10 (prima 1,60).
+2. **File**: gli strati stanno in `js/scena.js` di ogni app (`N.SCENA`), i movimenti in fondo a `css/iris.css` e `css/zeno.css`, le parti comuni in `nucleo/stile.css` e `nucleo/avvio.js`. Si muovono solo posizione e trasparenza, che il browser anima senza aspettare il codice dell'app.
+3. **Da ferma** la scena dà lo stesso disegno di `img/marchio.svg`, usato solo se `js/scena.js` manca. Chi cambia il marchio cambia anche la scena.
+4. **Tempo**: si conta da quando la scena si muove, così un avvio lento non la taglia. Resta il conteggio dall'apertura se la scena non parte.
+5. **"Riduci movimento"**: a tempo non compare; a tocco si vede subito il marchio finito.

@@ -30,6 +30,7 @@ const ASSETS = [
   'js/pannelli.js',
   'js/presenta.js',
   'js/scegli-template.js',
+  'js/scena.js',
   'js/selezione.js',
   'js/simula.js',
   'js/sync.js',
