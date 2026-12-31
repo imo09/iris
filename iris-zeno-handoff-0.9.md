@@ -74,3 +74,13 @@ Modifica dentro la 0.9, dopo la pubblicazione. Ramo `claude/stoic-galileo-7bjpi0
 2. **Migrazioni sui dati veri di produzione**: provate su database locali.
 3. **Dettatura con un microfono vero**: provata con un riconoscimento simulato.
 4. **Dispositivi veri**: telefono e tablet sono provati solo come larghezza di schermo.
+
+## Marchi nuovi (31/12/2026)
+
+Modifica dentro la 0.9, solo grafica: il numero di versione resta uguale, cambia il `build`.
+
+1. **Disegno**: il segno occupa tutta la piastrella. In iris due quadrati con la zona comune chiara, in zeno una Z con la diagonale chiara. Stessi colori nelle due app: Ottone `#F2A64B`, Verderame `#58B9A8`, Crema `#FFF4DE`, Inchiostro `#0E1D2A`.
+2. **Due versioni**: in rilievo (`img/marchio.svg`) per schermata di avvio, caricamento, accesso e icone installate; piatta (`img/favicon.svg`) per la scheda del browser e per le misure fino a 32 px.
+3. **Nel codice**: i tracciati piatti delle due app stanno solo in `nucleo/insieme.js`; `Insieme.logo(app)` è il marchio della barra, `Insieme.marchio(app)` quello piccolo dei collegamenti. La schermata di avvio legge `marchio` da `versione.js`.
+4. **Icone PNG**: si rigenerano con `node prove/icone.js` dalla radice (per zeno: `node ../iris/prove/icone.js` dalla radice di zeno). `img/maskable.svg` è il marchio in rilievo a tutto campo, senza angoli: serve per Android e iPhone, che li tagliano da soli.
+5. **Da sistemare a parte**: in zeno il modello "Trattative", se creato a fine mese, apre il calendario vuoto perché le date di esempio cadono nel mese dopo. `prove/fumo.js` lo segnala in quei giorni; c'era già prima di questa modifica.
