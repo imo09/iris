@@ -14,6 +14,7 @@ const ASSETS = [
   'img/icon-192.png',
   'img/icon-512.png',
   'img/icon-maskable-512.png',
+  'img/marchio.svg',
   'img/maskable.svg',
   'index.html',
   'js/app.js',

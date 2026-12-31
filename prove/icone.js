@@ -1,8 +1,7 @@
-// prove/icone.js - rigenera le icone PNG. Uso: node prove/icone.js  (dalla radice del repository)
+// prove/icone.js - rigenera le icone PNG dal marchio in rilievo (img/marchio.svg con gli angoli, img/maskable.svg a tutto campo). Uso: node prove/icone.js  (dalla radice del repository)
 const { chromium } = require('playwright'); const fs = require('fs');
-const fav = fs.readFileSync('img/favicon.svg', 'utf8'), mask = fs.readFileSync('img/maskable.svg', 'utf8');
-const apple = fav.replace('rx="8" fill="#0E1D2A"', 'fill="#0E1D2A"');
-const lista = [['img/icon-192.png', fav, 192], ['img/icon-512.png', fav, 512], ['img/icon-maskable-512.png', mask, 512], ['img/apple-touch-icon.png', apple, 180]];
+const pieno = fs.readFileSync('img/marchio.svg', 'utf8'), mask = fs.readFileSync('img/maskable.svg', 'utf8');
+const lista = [['img/icon-192.png', pieno, 192], ['img/icon-512.png', pieno, 512], ['img/icon-maskable-512.png', mask, 512], ['img/apple-touch-icon.png', mask, 180]];
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ deviceScaleFactor: 1 });
   for (const [file, svg, n] of lista) {

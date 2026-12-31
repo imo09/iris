@@ -4,7 +4,7 @@
   const U = N.U, UI = N.UI, D = N.D, I = N.I, esc = U.esc, ico = UI.ico;
   const Y = window.IrisLib.Y;
 
-  const LOGO = '<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect class="lt" x=".5" y=".5" width="31" height="31" rx="7.5" fill="#0E1D2A"/><rect x="7" y="7" width="12" height="12" rx="3" fill="#E8A867"/><rect x="13" y="13" width="12" height="12" rx="3" fill="#9FCFC6"/><path d="M16 13h3v3a3 3 0 0 1-3 3h-3v-3a3 3 0 0 1 3-3z" fill="#F6EFDD"/></svg>';
+  const LOGO = N.Insieme.logo('iris');
   const ICO_DOC = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="10" height="10" rx="2.5"/><rect x="10" y="10" width="10" height="10" rx="2.5"/></svg>';
 
   /* scrive il contenuto in una lavagna (template, dati di prova, ripristino) e ne salva l'anteprima per la home */
@@ -137,7 +137,7 @@
 
   /* i due file della vetrina: una nota di testo e il marchio */
   const fileVetrina = async (id) => ({ fn: await D.file.carica(id, testoData('Questo è un file di prova allegato alla lavagna.\nSi scarica con il pulsante sulla scheda.'), 'Note di prova.txt', 'text/plain'),
-    fi: await D.file.carica(id, svgData('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 120"><rect width="150" height="120" rx="10" fill="#0E1D2A"/><rect x="38" y="24" width="48" height="48" rx="12" fill="#E8A867"/><rect x="62" y="48" width="48" height="48" rx="12" fill="#9FCFC6"/><path d="M62 48h24v12a12 12 0 0 1-12 12H62V60a12 12 0 0 1 0-12z" fill="#F6EFDD"/></svg>'), 'Marchio.svg', 'image/svg+xml') });
+    fi: await D.file.carica(id, svgData('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 120"><rect width="150" height="120" rx="10" fill="#E9EDEC"/>' + LOGO.replace('<svg ', '<svg x="39" y="24" width="72" height="72" ') + '</svg>'), 'Marchio.svg', 'image/svg+xml') });
   const COMMENTO_VETRINA = 'Il colore dei post-it si cambia dalla barra sopra l\'oggetto.';
   /* esempio completo su richiesta (benvenuto): la vetrina in una lavagna di chi la chiede, che ne è l'unico autore. Post-it, voti, risposte
      e commento portano il suo nome; nessun'altra persona compare. Se qualcosa va storto la lavagna a metà non resta in elenco */
